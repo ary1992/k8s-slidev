@@ -28,38 +28,163 @@ heading: "Graduation<br/>Ceremony 🎓"
 
 ---
 layout: feature
-heading: "User Namespaces 🔐"
+heading: "User Namespaces in Pods 🔐"
 kep: KEP-127
 kepUrl: https://github.com/kubernetes/enhancements/issues/127
-lead: "Containers running as root inside their namespace map to unprivileged UIDs on the host - kernel enforces the boundary."
+lead: "Map a privileged user or group ID inside the pod to an unprivileged one on the host - using Linux's user namespaces feature."
 badge: GA
-state: "Alpha v1.25 - Beta v1.30 - GA v1.36"
+state: ""
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="What it does" kind="green">
+    <div class="blist blist--compact">
+      <B sm>Maps a privileged UID/GID in the pod to an unprivileged one on the host</B>
+      <B sm>Uses Linux's <strong>user namespaces</strong> feature</B>
+      <B sm>Increases isolation / security</B>
+      <B sm>By default it is <strong>not</strong> used</B>
+    </div>
+  </Col>
+  <VSep />
+  <Col head="Enabling it" kind="green">
+
+```yaml
+kind: Pod
+metadata:
+  name: userns-demo
+spec:
+  hostUsers: false   # NEW: false -> pod gets its
+                     # own user namespace
+                     # true / unset -> uses the host
+                     # user namespace (default, as today)
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+      # ...
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Node Log Query 📋"
+kep: KEP-2258
+kepUrl: https://github.com/kubernetes/enhancements/issues/2258
+lead: "Query services on the node without needing to SSH onto it."
+badge: GA
+state: ""
+---
+
+<div class="enables">Fetch kubelet-managed service logs directly through the Kubernetes API</div>
+
+```bash
+# Fetch kubelet logs from a node named node-1.example
+kubectl get --raw "/api/v1/nodes/node-1.example/proxy/logs/?query=kubelet"
+
+# Fetch kubelet logs from a node named node-1.example that have the word "error"
+kubectl get --raw "/api/v1/nodes/node-1.example/proxy/logs/?query=kubelet&pattern=error"
+
+# Display foo.log from a node named node-1.example
+kubectl get --raw "/api/v1/nodes/node-1.example/proxy/logs/?query=/foo.log"
+```
+
+---
+layout: feature
+heading: "Fine-grained Kubelet API Authorization 🔑"
+kep: KEP-2862
+kepUrl: https://github.com/kubernetes/enhancements/issues/2862
+lead: "Finer authorization for the kubelet API to increase security."
+badge: GA
+state: ""
 ---
 
 <div class="blist">
-  <B>UID 0 inside a pod maps to e.g. 65536 on the host - container escapes no longer grant host root</B>
-  <B>Opt-in per pod: <code>spec.hostUsers: false</code></B>
-  <B>Requires Linux kernel 6.3+ and containerd 2.x / CRI-O 1.25+</B>
-  <B>Especially valuable for system components or tenant workloads that must run as root inside their container</B>
+  <B>Finer authz for the kubelet API to increase security</B>
+  <B>e.g. <code>/healthz</code> was on the unauthenticated read-only port, which is disabled by default now</B>
+  <B>The authenticated port however had a coarse authz scheme</B>
+  <B>e.g. logging agents then needed <code>proxy</code> subresource access, which also allows them calling <code>/exec/</code></B>
+  <B>New subresources <code>configz</code>, <code>healthz</code> and <code>pods</code> were introduced</B>
 </div>
-
-<Callout><strong>Gardener:</strong> Expose as opt-in feature for shoots on kernel 6.3+ node images</Callout>
 
 ---
 layout: feature
 heading: "Mutating Admission Policies 🧬"
 kep: KEP-3962
 kepUrl: https://github.com/kubernetes/enhancements/issues/3962
-lead: "CEL-based mutation rules as a first-class Kubernetes API - no webhook server required, no availability risk, no roundtrip latency."
+lead: "Gives the opportunity to replace some prior custom webhook applications with Kubernetes-native resources."
 badge: GA
-state: "Alpha v1.32 - Beta v1.34 - GA v1.36 (v1 API, on by default)"
+state: ""
+---
+
+<div class="enables">A Policy consists of three parts:</div>
+
+<div class="blist">
+  <B><code>MutatingAdmissionPolicy</code> - abstract logic ("this policy sets a particular label to a particular value")</B>
+  <B><strong>parameter resource</strong> - ("set the <code>owner</code> label to something like <code>company.example.com</code>")</B>
+  <B><code>MutatingAdmissionPolicyBinding</code> - links policy with parameter resource</B>
+</div>
+
+---
+layout: feature
+heading: "VolumeSource: OCI Artifact or OCI Image 📦"
+kep: KEP-4639
+kepUrl: https://github.com/kubernetes/enhancements/issues/4639
+lead: "Allowing OCI images to be mounted as a volume source to containers."
+badge: GA
+state: ""
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="What it enables" kind="green">
+    <div class="blist blist--compact">
+      <B sm>Mount an OCI image / artifact directly as a pod volume</B>
+      <B sm>No init container or sidecar needed to unpack the image</B>
+    </div>
+  </Col>
+  <VSep />
+  <Col head="Example" kind="green">
+
+```yaml
+kind: Pod
+metadata:
+  name: example-pod
+spec:
+  volumes:
+  - name: oci-volume
+    image:
+      reference: "example.com/my-image:latest"
+      pullPolicy: IfNotPresent
+  containers:
+  # ...
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Mutable CSINode Allocatable Property 💾"
+kep: KEP-4876
+kepUrl: https://github.com/kubernetes/enhancements/issues/4876
+lead: "CSI drivers can now dynamically adjust the maximum number of attachable volumes at runtime."
+badge: GA
+state: ""
 ---
 
 <div class="blist">
-  <B>New <code>MutatingAdmissionPolicy</code> resource at <strong>v1 API</strong> - enabled by default</B>
-  <B>Supports <code>ApplyConfiguration</code> (server-side apply patch) and <code>JSONPatch</code> mutation types</B>
-  <B>Complements <code>ValidatingAdmissionPolicy</code> (GA since v1.30) - same CEL authoring model</B>
-  <B>Gardener's mutation webhooks (default labels, tolerations, resource limits) can migrate incrementally</B>
+  <B>Node's reported vs. actual volume attachment capacity can <strong>drift</strong></B>
+  <B>Slots get consumed after the CSI driver starts, so kube-scheduler places pods on nodes that can't actually attach their volumes</B>
+</div>
+
+<div class="enables">Potential triggers:</div>
+
+<div class="blist blist--compact">
+  <B sm>Out-of-band attachments (e.g. admins)</B>
+  <B sm>Multiple CSI drivers competing for slots on one node</B>
+  <B sm>Non-CSI consumers: network interfaces, GPUs / specialized hardware</B>
 </div>
 
 ---
@@ -67,108 +192,37 @@ layout: feature
 heading: "Declarative Validation with validation-gen ✅"
 kep: KEP-5073
 kepUrl: https://github.com/kubernetes/enhancements/issues/5073
-lead: "Validation logic for Kubernetes native types is now generated from <code>+k8s:validateXxx</code> markers on Go structs - the same way deepcopy and conversions are generated."
+lead: "Replace manually written validation logic with generation at compile time using tags at API definition."
 badge: GA
-state: 'GA v1.36 - feature gate <code>DeclarativeValidation</code> locked to enabled'
----
-
-<div class="blist">
-  <B>Replaces hand-written validation functions in the Kubernetes codebase with generated code</B>
-  <B>Validation runs inside the API server - same guarantees, no webhook overhead</B>
-  <B>Stricter rules are being rolled out gradually - some previously accepted fields may now be rejected</B>
-  <B>Gardener is adapting: see PR <a class="link" href="https://github.com/gardener/gardener/pull/14924">#14924</a> - feature gates, API groups, and admission plugins updated</B>
-</div>
-
----
-layout: feature
-heading: "Fine-grained Kubelet API Authorization 🔑"
-kep: KEP-2862
-kepUrl: https://github.com/kubernetes/enhancements/issues/2862
-lead: "Previously any caller with kubelet API access had broad permissions across all endpoints. Now individual endpoints can be authorized separately via RBAC."
-badge: GA
-state: "Alpha v1.33 - GA v1.36 (gate locked to enabled)"
----
-
-<div class="blist">
-  <B>Separate rules for <code>/metrics</code>, <code>/pods</code>, <code>/exec</code>, <code>/logs</code>, <code>/configz</code>, etc.</B>
-  <B>Monitoring agents can be granted <code>/metrics</code> without also getting <code>/exec</code></B>
-  <B>Feature gate <code>KubeletFineGrainedAuthz</code> is now <strong>locked to true</strong> - cannot be disabled</B>
-  <B>Audit any ClusterRoles granting broad kubelet access - least-privilege now enforceable</B>
-</div>
-
----
-layout: feature
-heading: "Node Log Query via API 📋"
-kep: KEP-2258
-kepUrl: https://github.com/kubernetes/enhancements/issues/2258
-lead: "Query kubelet-managed service logs (containerd, kubelet, kernel) directly via the Kubernetes API - no SSH access to the node needed."
-badge: GA
-state: "Alpha v1.27 - Beta v1.30 - GA v1.36"
----
-
-<div class="blist">
-  <B><code>kubectl get --raw /api/v1/nodes/NODE/proxy/logs/?query=kubelet</code></B>
-  <B>Supports filtering by service name, pattern, time range, and tail line count</B>
-  <B>Uses <code>journald</code> on Linux and Windows Event Log on Windows</B>
-  <B>Particularly useful for Gardener operators debugging shoot nodes without bastion access</B>
-</div>
-
----
-layout: feature
-heading: "Volume Group Snapshots 💾"
-kep: KEP-3476
-kepUrl: https://github.com/kubernetes/enhancements/issues/3476
-lead: "Snapshot multiple PVCs atomically in a single storage-level operation - essential for crash-consistent backups of stateful applications that span multiple volumes."
-badge: GA
-state: "Alpha v1.27 - Beta v1.32 - GA v1.36 (external-snapshotter)"
----
-
-<div class="blist">
-  <B>New <code>VolumeGroupSnapshot</code> CRD groups PVCs and triggers a coordinated snapshot at the storage layer</B>
-  <B>Individual <code>VolumeSnapshot</code> objects are created per PVC - restore individually or as a group</B>
-  <B>GA in the external-snapshotter CSI sidecar ecosystem - requires a CSI driver that supports group snapshots</B>
-  <B>Valuable for etcd backup consistency across multi-member clusters with separate data volumes per member</B>
-</div>
-
----
-layout: feature
-heading: "VolumeAttributesClass - Modify PVC Performance 🎛️"
-api: storage.k8s.io/v1
-lead: "Change a PVC's IOPS or throughput tier without deleting and recreating it - mutate the volume attributes class reference on a live PVC."
-badge: GA
-state: "Beta v1.31 - GA v1.36 (gate locked to enabled)"
----
-
-<div class="blist">
-  <B>New <code>VolumeAttributesClass</code> resource holds mutable storage parameters (IOPS, throughput class)</B>
-  <B>Patch <code>pvc.spec.volumeAttributesClassName</code> on a running PVC - the CSI driver applies the change live</B>
-  <B>Feature gate locked to enabled, API promoted to <code>storage.k8s.io/v1</code></B>
-  <B>Requires CSI driver support - useful for Gardener shoots on cloud providers with tiered storage (AWS gp3, Azure UltraSSD)</B>
-</div>
-
----
-layout: feature
-heading: "PSI Metrics 📊 &amp; More GA Highlights"
-kep: KEP-4205 + others
-kepUrl: https://github.com/kubernetes/enhancements/issues/4205
-badge: GA
-state: "All graduated to stable in v1.36"
+state: ""
 stateFull: true
 ---
 
-<Cols>
-  <Col head="PSI Metrics (KEP-4205)" kind="green">
-    <B sm>Pressure Stall Information: how much time tasks wait for CPU, memory, or I/O</B>
-    <B sm>Exposes <code>container_pressure_*</code> metrics per pod - detects noisy-neighbor CPU stall even when utilization looks fine</B>
-    <B sm>Requires kernel 4.20+ with PSI enabled (default on modern distros)</B>
+<Cols class="feature__cols--code">
+  <Col head="What it does" kind="green">
+    <div class="blist blist--compact">
+      <B sm>Replaces hand-written validation logic with code generated at compile time from tags on the API definition</B>
+      <B sm>We plan on leveraging this within <strong>Gardener</strong> as well, in the context of the 1.36 support implementation efforts</B>
+    </div>
   </Col>
   <VSep />
-  <Col head="Other GA Graduations" kind="green">
-    <B sm><strong>ImageVolume</strong> - OCI images mountable as pod volumes</B>
-    <B sm><strong>ExternalServiceAccountTokenSigner</strong> - external key providers can sign SA tokens</B>
-    <B sm><strong>DRA PodResources API</strong> (KEP-3695) - device allocations visible via PodResources API</B>
-    <B sm><strong>DRA Prioritized List</strong> (KEP-4816) - prioritized alternatives in DRA device requests</B>
-    <B sm><strong>MutableCSINodeAllocatableCount</strong> (KEP-4876) - CSI drivers update node device count dynamically</B>
+  <Col head="Validation tags on the type" kind="green">
+
+```go
+// ReplicationControllerSpec is the specification
+// of a replication controller.
+type ReplicationControllerSpec struct {
+    // +k8s:optional
+    // +k8s:minimum=0
+    Replicas *int32 `json:"replicas,omitempty"`
+
+    // +k8s:optional
+    // +k8s:minimum=0
+    MinReadySeconds int32 `json:"minReadySeconds,omitempty"`
+    // ...
+}
+```
+
   </Col>
 </Cols>
 
@@ -180,100 +234,180 @@ heading: "Beta Bloom 🌸"
 
 ---
 layout: feature
-heading: "In-Place Pod Resize - Expanded Scope 📐"
-stage: Beta - on by default
-lead: "In-place resize (GA in v1.35 for containers) gets two new Beta extensions: pod-level resources and init containers."
+heading: "Separate kubectl User Preferences from Cluster Configs ⚙️"
+kep: KEP-3104
+kepUrl: https://github.com/kubernetes/enhancements/issues/3104
+lead: "Introduces <code>kuberc</code> - user preferences / customizations for <code>kubectl</code>, kept separate from cluster config."
 badge: Beta
-state: "Both gates promoted to Beta in v1.36 - on by default - enables VPA resize without pod eviction"
+state: ""
 stateFull: true
 ---
 
-<Cols>
-  <Col head="Pod-level resources" kind="blue">
-    <B sm>Resize <code>spec.resources</code> at the pod level without restart</B>
-    <B sm>Covers shared pod overhead not tied to individual containers</B>
-    <B sm>Gate: <code>InPlacePodLevelResourcesVerticalScaling</code></B>
+<Cols class="feature__cols--code">
+  <Col head="What it does" kind="blue">
+    <div class="blist blist--compact">
+      <B sm>Introduces <code>kuberc</code></B>
+      <B sm>Allows user preferences / customizations for <code>kubectl</code></B>
+      <B sm>Define command <strong>aliases</strong> and per-command <strong>defaults</strong></B>
+    </div>
   </Col>
   <VSep />
-  <Col head="Init containers" kind="blue">
-    <B sm>Init container resource specs can now be resized while pod is running</B>
-    <B sm>Takes effect on next init container run (pod restart)</B>
-    <B sm>Gate: <code>InPlacePodVerticalScalingInitContainers</code></B>
+  <Col head="Example kuberc" kind="blue">
+
+```yaml
+apiVersion: kubectl.config.k8s.io/v1beta1
+kind: Preference
+aliases:
+  - name: getdbprod
+    command: get
+    prependArgs:
+    - pods
+    options:
+    - name: labels
+      default: what=database
+    - name: namespace
+      default: us-2-production
+defaults:
+  - command: apply
+    options:
+      - name: server-side
+        default: "true"
+  - command: delete
+```
+
   </Col>
 </Cols>
 
 ---
 layout: feature
-heading: "WebSocket exec/attach/portforward to Kubelet 🔌"
-stage: Beta - on by default
-lead: "The API server now proxies WebSocket exec/attach/portforward connections directly to the kubelet - no more SPDY translation at the API server."
+heading: "Statusz / Flagz for Kubernetes Components 📈"
+kep: KEP-4827 / 4828
+kepUrl: https://github.com/kubernetes/enhancements/issues/4827
+lead: "Adds <code>statusz</code> / <code>flagz</code> endpoints to components - easier observability of status / configuration without SSH or control-plane access."
 badge: Beta
-state: 'Gates <code>ExtendWebSocketsToKubelet</code> + <code>NodeDeclaredFeatures</code> - both Beta/on in v1.36'
----
-
-<div class="blist">
-  <B>SPDY is a deprecated protocol; WebSocket is standard and broadly supported by load balancers</B>
-  <B>Removes the SPDY-to-WebSocket translation layer in kube-apiserver - simpler code path, fewer edge cases</B>
-  <B>Requires node to advertise support via <code>NodeDeclaredFeatures</code> (also Beta/on in v1.36)</B>
-  <B>Gardener: verify ingress/load balancer config for shoot API servers allows WebSocket upgrade headers</B>
-</div>
-
----
-layout: feature
-heading: "Mixed Version Proxy 🔄"
-stage: Beta - on by default
-lead: "During a control plane rolling upgrade, API requests for a version no longer served by the receiving API server are proxied to a peer that still supports it."
-badge: Beta
-state: "Alpha v1.28 - Beta v1.36 (on by default)"
----
-
-<div class="blist">
-  <B>Eliminates "API not available" errors during HA control plane rolling upgrades</B>
-  <B>Peer discovery uses the existing <code>StorageVersion</code> API - no new infrastructure required</B>
-  <B>Gate: <code>UnknownVersionInteroperabilityProxy</code> - Beta, on by default</B>
-  <B>Directly improves the Gardener zero-downtime HA control plane upgrade story for shoots</B>
-</div>
-
----
-layout: feature
-heading: "Stale Cache Consistency for Controllers 🛡️"
-stage: Beta - on by default
-lead: "Core controllers now defer sync when their informer cache is stale - preventing duplicate pods and inconsistent state during cache re-sync windows."
-badge: Beta
-state: 'Gates: <code>StaleControllerConsistencyDaemonSet/Job/ReplicaSet/StatefulSet</code> - all Beta/on in v1.36'
----
-
-<div class="blist">
-  <B>Affects DaemonSet, Job, ReplicaSet, and StatefulSet controllers - each has its own feature gate</B>
-  <B>Fixes race: controller restarts and sees 0 pods in stale cache - creates duplicates before cache populates</B>
-  <B>All four <code>StaleControllerConsistency*</code> gates are Beta and on by default in v1.36</B>
-  <B>Particularly relevant after control plane restarts - reduces pod proliferation incidents during Gardener shoot upgrades</B>
-</div>
-
----
-layout: feature
-heading: "More Beta Highlights 🌸"
-stage: Beta - on by default (unless noted)
-badge: Beta
-state: "All promoted to Beta in v1.36"
+state: ""
 stateFull: true
 ---
 
-<Cols>
-  <Col head="Reliability &amp; Operations" kind="blue">
-    <B sm><strong>ReloadKubeletClientCAFile</strong> - kubelet hot-reloads client CA without restart; updated CAs advertised in TLS</B>
-    <B sm><strong>ConstrainedImpersonation</strong> - impersonation restricted to declared service accounts only</B>
-    <B sm><strong>RelaxedServiceNameValidation</strong> - previously-invalid but widely-used service names now accepted</B>
-    <B sm><strong>kubectl kuberc</strong> - per-context <code>.kuberc</code> config file for kubectl</B>
+<Cols class="feature__cols--code">
+  <Col head="/statusz" kind="blue">
+
+```bash
+❯ k get --raw '/statusz'
+
+apiserver statusz
+Warning: This endpoint is not meant to be
+machine parseable ... debugging purposes only.
+
+Started: Fri Jul 24 09:50:44 UTC 2026
+Up: 0 hr 00 min 11 sec
+Go version: go1.26.2
+Binary version: 1.36.1
+Emulation version: 1.36
+Paths: /flagz /healthz /livez /metrics
+       /readyz /statusz /version
+```
+
   </Col>
   <VSep />
-  <Col head="Observability &amp; DRA" kind="blue">
-    <B sm><strong>ComponentFlagz / ComponentStatusz</strong> - expose flags and status via <code>/flagz</code> and <code>/statusz</code></B>
-    <B sm><strong>DRA Granular Status Authorization</strong> - drivers need explicit RBAC grants for <code>resourceclaims/binding</code> subresource</B>
-    <B sm><strong>DRA Partitionable Devices</strong> - support for GPU MIG slices and other partitionable devices</B>
-    <B sm><strong>DRA Device Taints &amp; Tolerations</strong> (KEP-5055) - taint/toleration model for DRA devices (off by default)</B>
+  <Col head="/flagz" kind="blue">
+
+```bash
+❯ k get --raw '/flagz'
+
+apiserver flagz
+Warning: This endpoint is not meant to be
+machine parseable ... debugging purposes only.
+admission-control: []
+admission-control-config-file:
+advertise-address: 172.18.0.2
+aggregator-reject-forwarding-redirect: true
+allow-metric-labels: []
+allow-metric-labels-manifest:
+allow-privileged: true
+```
+
   </Col>
 </Cols>
+
+---
+layout: feature
+heading: "Constrained Impersonation 🎭"
+kep: KEP-5284
+kepUrl: https://github.com/kubernetes/enhancements/issues/5284
+lead: "Finer grained control over who can impersonate whom - four scoped impersonation verbs."
+badge: Beta
+state: ""
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Scoped verbs" kind="blue">
+    <div class="blist blist--compact">
+      <B sm><code>impersonate:user-info</code> - generic users only (users/uids/groups/extras). <em>Not</em> nodes (<code>system:node:</code>) or SAs (<code>system:serviceaccount:</code>)</B>
+      <B sm><code>impersonate:serviceaccount</code> - a specific SA by <code>namespace/name</code></B>
+      <B sm><code>impersonate:arbitrary-node</code> - any node by name</B>
+      <B sm><code>impersonate:associated-node</code> - only the node the impersonator runs on (name via downward API)</B>
+    </div>
+  </Col>
+  <VSep />
+  <Col head="Example ClusterRole" kind="blue">
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: constrained-impersonate-only-someUser
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  # allowed: users/groups/userextras/uids
+  - users
+  resourceNames:
+  - someUser
+  verbs:
+  - impersonate:user-info
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Relaxed Validation for Service Names ✅"
+kep: KEP-5311
+kepUrl: https://github.com/kubernetes/enhancements/issues/5311
+lead: "Service name validation switches from <code>NameIsDNS1035Label</code> to <code>NameIsDNSLabel</code>."
+badge: Beta
+state: ""
+---
+
+<div class="blist">
+  <B>Service names can now start with a number</B>
+  <B>e.g. <code>1someservice</code> is now allowed</B>
+  <B>Aligns with other resource name validations</B>
+</div>
+
+---
+layout: feature
+heading: "Node Declared Features 🚩"
+kep: KEP-5328
+kepUrl: https://github.com/kubernetes/enhancements/issues/5328
+lead: "Formerly Node Capabilities - helps e.g. scheduling avoid mistakes in clusters with version skew."
+badge: Beta
+state: ""
+---
+
+<div class="enables">Nodes advertise which features they support via <code>status.declaredFeatures</code></div>
+
+```bash
+❯ k get no kind-control-plane -oyaml | yq .status.declaredFeatures
+- ExtendWebSocketsToKubelet
+- InPlacePodLevelResourcesVerticalScaling
+- InPlacePodVerticalScalingInitContainers
+- RestartAllContainersOnContainerExits
+```
 
 ---
 layout: section

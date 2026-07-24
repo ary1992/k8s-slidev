@@ -71,11 +71,17 @@
 .presenter__name { font-size: 0.85rem; font-weight: 600; color: var(--text); }
 .presenter__org  { font-size: 0.72rem; color: var(--muted); }
 .cover__right { flex: 1; position: relative; overflow: hidden;
-                background: linear-gradient(135deg,#0f172a 0%,#1e3a5f 60%,#0f172a 100%); }
-.cover__fade  { position: absolute; inset: 0; z-index: 1;
-                background: linear-gradient(90deg,#f8fafc 0%,transparent 25%); }
-.cover__art   { position: absolute; right: -2%; bottom: -5%; width: 90%;
-                object-fit: contain; object-position: bottom right; }
+                background: linear-gradient(135deg,#0f172a 0%,#1e3a5f 60%,#0f172a 100%);
+                display: flex; align-items: center; justify-content: flex-end; }
+.cover__art   { max-height: 88%; max-width: 92%; object-fit: contain;
+                margin-right: 2.5rem; }
+
+/* release lore bullets under the logo */
+.cover__lore       { margin-top: 1.5rem; max-width: 24rem; }
+.cover__lore-title { font-size: 0.9rem; font-weight: 700; color: var(--text);
+                     margin-bottom: 0.7rem; }
+.cover__lore .blist { margin-bottom: 0; }
+.cover__lore .bullet { color: var(--text-2); }
 
 /* ── Agenda ────────────────────────────────────────────── */
 .agenda        { background: var(--bg); display: flex; align-items: center; }
@@ -111,10 +117,10 @@
 .feature        { background: var(--bg-content); display: flex; flex-direction: column; }
 .feature__head  { display: flex; justify-content: space-between; align-items: center;
                   padding: 1.6rem 3rem; border-bottom: 1px solid var(--border); }
-.feature__title { font-size: 1.15rem; font-weight: 700; color: var(--text); }
+.feature__title { font-size: 1.3rem; font-weight: 700; color: var(--text); }
 .feature__body  { flex: 1; display: flex; flex-direction: column; padding: 2rem 3rem 1.5rem; }
 .feature__main  { flex: 1; }
-.feature__lead  { color: var(--text-2); font-size: 0.95rem; margin: 0 0 1.4rem; }
+.feature__lead  { color: var(--text-2); font-size: 1.1rem; margin: 0 0 1.4rem; }
 .feature__cols  { display: flex; gap: 3rem; }
 .feature__col   { flex: 1; display: flex; flex-direction: column; gap: 0.6rem; }
 .feature__vsep  { width: 1px; background: var(--border); }
@@ -130,15 +136,19 @@
 /* bullet list */
 .blist       { display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 1.4rem; }
 .blist--tight { gap: 0.6rem; margin-bottom: 0; }
-.bullet      { display: flex; gap: 0.8rem; color: var(--text-3); font-size: 0.9rem; }
-.bullet--sm  { font-size: 0.88rem; }
+.bullet      { display: flex; gap: 0.8rem; color: var(--text-3); font-size: 1.05rem; }
+.bullet--sm  { font-size: 1rem; }
 .bullet__mark { color: var(--green); margin-top: 0.2rem; }
 .bullet__mark--warn { color: var(--amber); }
 .bullet__mark--del  { color: var(--red); }
 
 /* inline code */
 .feature code, .refs code, .agenda code, .section code { background: #f1f5f9;
-  padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.85rem; }
+  padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.98rem; }
+/* but NOT code inside fenced blocks (Shiki) - those tokens get their own bg */
+.feature .slidev-code code, .refs .slidev-code code,
+.feature pre.shiki code, .refs pre.shiki code {
+  background: transparent; padding: 0; border-radius: 0; }
 
 /* column sub-heading */
 .subhead      { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em;
@@ -170,16 +180,16 @@ a.link:hover { text-decoration: underline; }
 
 /* ── Code blocks inside feature cards ──────────────────── */
 /* "What it enables" style sub-label above a group */
-.enables     { font-size: 0.82rem; font-weight: 700; color: var(--text);
+.enables     { font-size: 0.95rem; font-weight: 700; color: var(--text);
                margin: 0.2rem 0 0.5rem; }
-.problem     { color: var(--text-2); font-size: 0.9rem; margin: 0 0 1rem; }
+.problem     { color: var(--text-2); font-size: 1.05rem; margin: 0 0 1rem; }
 .problem strong { color: var(--red-dk); }
 
 /* Shiki code fences rendered by Slidev — shrink to fit the card */
 .feature .slidev-code,
 .feature pre.shiki {
-  font-size: 0.62rem !important;
-  line-height: 1.45 !important;
+  font-size: 0.85rem !important;
+  line-height: 1.5 !important;
   border-radius: 6px;
   padding: 0.6rem 0.8rem !important;
   margin: 0.4rem 0 !important;
@@ -199,7 +209,7 @@ a.link:hover { text-decoration: underline; }
 
 /* tighter bullets for code-heavy slides */
 .blist--compact { gap: 0.4rem; margin-bottom: 0.6rem; }
-.blist--compact .bullet { font-size: 0.85rem; }
+.blist--compact .bullet { font-size: 0.98rem; }
 
 /* v-click items keep layout (no shift) */
 .feature .slidev-vclick-target { transition: opacity .2s; }
