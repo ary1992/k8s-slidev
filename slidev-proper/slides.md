@@ -417,38 +417,41 @@ heading: "Fresh off<br/>the Press 🗞️"
 
 ---
 layout: feature
-heading: "Manifest-Based Admission Control Config ⭐"
+heading: "Admission Policies That Can't Be Deleted ⭐"
 kep: KEP-5793
 kepUrl: https://github.com/kubernetes/enhancements/issues/5793
-lead: "<strong>Problem:</strong> privileged users can delete admission policies during bootstrap/recovery - policies can't protect themselves."
+lead: "<strong>Problem:</strong> today's admission policies live in etcd - a privileged user can just delete them, and they don't enforce during bootstrap or etcd outages."
 badge: Alpha
-state: "New in v1.36 - gate <code>ManifestBasedAdmissionControlConfig</code>"
+state: "New in v1.36"
 ---
 
 <Cols class="feature__cols--code">
-  <Col head="What it enables" kind="amber">
-    <div class="blist blist--compact">
-      <B sm>Load <code>ValidatingAdmissionPolicy</code> / <code>MutatingAdmissionPolicy</code> / webhooks from <strong>disk at apiserver startup</strong></B>
-      <B sm>Active before any API request is served - <strong>survives etcd unavailability</strong></B>
-      <B sm>Policies named <code>*.static.k8s.io</code> cannot be deleted via the API</B>
-    </div>
+  <Col head="Solution: load policies from disk" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>Add one line to <code>AdmissionConfiguration</code>, then drop policy files in that directory</B>
+  <B sm>Policy file name must end in <code>.static.k8s.io</code></B>
+</div>
 
 ```yaml
 # AdmissionConfiguration
-staticManifestsDir: "/etc/kubernetes/admission/policies/"
+staticManifestsDir:
+  "/etc/kubernetes/admission/policies/"
 ```
+
+<Callout><strong>Result:</strong> active before the first request · never in etcd · <code>kubectl delete</code> finds nothing · watched for changes - last good config kept if reload fails</Callout>
 
   </Col>
   <VSep />
-  <Col head="Undeletable policy from disk" kind="amber">
+  <Col head="An undeletable policy file" kind="amber">
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  # .static.k8s.io = undeletable
   name: "deny-privileged.static.k8s.io"
 spec:
+  failurePolicy: Fail
   validations:
   - expression: "!object.spec.containers.exists(c,
       c.securityContext.privileged == true)"
@@ -460,32 +463,45 @@ spec:
 
 ---
 layout: feature
-heading: "ShardedListAndWatch 🔀"
+heading: "Sharded List and Watch 📊"
 kep: KEP-5866
 kepUrl: https://github.com/kubernetes/enhancements/issues/5866
-lead: "<strong>Problem:</strong> in large clusters (5k+ nodes) each controller replica receives the <em>entire</em> event stream and discards what it doesn't own - wasted CPU, memory, and bandwidth."
+lead: "\"Every replica still receives the full stream of events, paying the CPU and network cost to deserialize everything, only to discard items not belonging to their shard.\""
 badge: Alpha
 state: "New in v1.36"
 ---
 
-<div class="enables">What it enables: API server filters events server-side using a hash range - each replica gets only <em>its shard</em></div>
-
-```go
-// Replica 0 of 4 - receives only pods whose UID hashes into [0x0, 0x4000...]
-informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
-    opts.ShardSelector = "shardRange(object.metadata.uid, '0x0000000000000000', '0x4000000000000000')"
-})
-```
+<Cols class="feature__cols--code">
+  <Col head="Server-side sharded event streams" kind="amber">
 
 <div class="blist blist--compact">
-  <B><strong>Result:</strong> 4 replicas = each processes <strong>¼ of pods</strong> instead of all pods × 4</B>
+  <B sm>Clients request a filtered event stream using a <code>shardSelector</code></B>
+  <B sm>Server hashes <code>object.metadata.uid</code> with FNV-1a and dispatches only matching events</B>
+  <B sm>Multiple ranges supported via <code>||</code></B>
+  <B sm>Use case: sharded <code>kube-state-metrics</code> across a large cluster</B>
 </div>
 
-<Callout>Hash is deterministic (FNV-1a on <code>metadata.uid</code> or <code>metadata.namespace</code>), consistent across apiserver replicas</Callout>
+  </Col>
+  <VSep />
+  <Col head="Request a shard range" kind="amber">
+
+```
+GET /api/v1/pods?watch=true
+  &shardSelector=shardRange(
+    object.metadata.uid,
+    '0x0000000000000000',
+    '0x8000000000000000')
+
+# Replica 0 gets pods in [0x0, 0x8000...]
+# Replica 1 gets       [0x8000..., 0xffff...]
+```
+
+  </Col>
+</Cols>
 
 ---
 layout: feature
-heading: "NativeHistograms &amp; CRIListStreaming 📊"
+heading: "Native Histograms &amp; CRI List Streaming 📈"
 kep: KEP-5808 / 5825
 kepUrl: https://github.com/kubernetes/enhancements/issues/5808
 badge: Alpha
@@ -495,79 +511,67 @@ stateFull: true
 
 <Cols class="feature__cols--code">
   <Col head="KEP-5808 · NativeHistograms" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>Problem:</strong> classic Prometheus histograms have fixed buckets - poor tail latency resolution</B>
-      <B sm><strong>What:</strong> native histograms from all k8s components - dynamic buckets, smaller payload</B>
-      <B sm><strong>Requires:</strong> Prometheus &gt;= 2.40 with <code>--enable-feature=native-histograms</code></B>
-    </div>
 
-```
-# Before: ~20 bucket series per histogram
-apiserver_request_duration_seconds_bucket{le="0.005"} 1234
-# After: 1 native histogram series, same precision
-apiserver_request_duration_seconds{} <native histogram>
-```
+<div class="blist blist--compact">
+  <B sm>Classic histograms: fixed buckets - requests completing in 1µs and 4ms fall in the same bucket; that 4000x difference is invisible</B>
+  <B sm>Each histogram creates multiple time series - high storage at scale</B>
+  <B sm>Native histograms: exponential bucket boundaries, ~10x storage reduction</B>
+  <B sm><strong>Both formats exposed simultaneously</strong> - format depends on the client <code>Accept</code> header</B>
+  <B sm>Requires Prometheus 3.x with <code>scrape_native_histograms: true</code></B>
+</div>
 
   </Col>
   <VSep />
   <Col head="KEP-5825 · CRIListStreaming" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>Problem:</strong> on 500+ pod nodes, kubelet buffers the entire <code>ListPodSandbox</code> response → memory spike</B>
-      <B sm><strong>What:</strong> CRI streams list responses incrementally - kubelet processes each pod as it arrives</B>
-      <B sm><strong>Impact:</strong> eliminates multi-GB memory spikes during kubelet restart on dense nodes</B>
-    </div>
+
+<div class="quote">"CRI's List* RPCs currently return all results in a single unary response...responses exceeding the gRPC limit (16 MB) cause complete RPC failures"</div>
+
+<div class="blist blist--compact">
+  <B sm>Triggered at ~11,000 containers or ~14,000 pod sandboxes</B>
+  <B sm>New <code>StreamContainers</code> / <code>StreamPodSandboxes</code> RPCs send one item per message</B>
+  <B sm>Kubelet aggregates into a single list - existing callers unaffected</B>
+  <B sm>Falls back to unary RPC if the runtime doesn't support streaming</B>
+</div>
+
   </Col>
 </Cols>
 
 ---
 layout: feature
-heading: "Pod-Level Resource Managers &amp; KCM Failover 📐"
-kep: KEP-5526 / 5366
+heading: "Pod-Level Resource Managers 📐"
+kep: KEP-5526
 kepUrl: https://github.com/kubernetes/enhancements/issues/5526
+lead: "The Kubelet's Topology, CPU, and Memory Managers operate per-container and cannot use <code>pod.spec.resources</code> as the basis for NUMA alignment. For high-performance workloads, minimizing latency requires all pod resources on the same NUMA node."
 badge: Alpha
-state: "All new in v1.36"
-stateFull: true
+state: "New in v1.36 - requires <code>PodLevelResources</code> + <code>PodLevelResourceManagers</code> gates · static CPU / Static memory policies only"
 ---
 
 <Cols class="feature__cols--code">
-  <Col head="KEP-5526 · PodLevelResourceManagers" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>Problem:</strong> sidecars force pods out of Guaranteed QoS - no NUMA alignment for the pod as a whole</B>
-      <B sm><strong>What:</strong> CPU/memory/topology managers see pod-level resources → single NUMA decision for the whole pod</B>
-    </div>
+  <Col head="Two alignment models" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm><strong>Pod scope</strong> - secures a single NUMA-aligned pool for the whole pod; partitioned into exclusive slices for Guaranteed containers and a shared pool for the rest</B>
+  <B sm><strong>Container scope</strong> - per-container alignment preserved; non-Guaranteed containers run in the node shared pool</B>
+</div>
+
+<Callout>Lets ML engineers deploy a training container with sidecars where the primary container gets exclusive NUMA-aligned resources and helpers share the remaining pool - all within one <code>Guaranteed</code> pod.</Callout>
+
+  </Col>
+  <VSep />
+  <Col head="Pod scope - one NUMA hint from pod.spec.resources" kind="amber">
 
 ```yaml
 spec:
-  resources:          # Pod-level budget
-    requests: {cpu: "8", memory: "16Gi"}
-    limits:   {cpu: "8", memory: "16Gi"}
+  resources:            # Pod-level budget - sole
+    requests: {cpu: "4", memory: "4Gi"}   # QoS determinant
+    limits:   {cpu: "4", memory: "4Gi"}
   containers:
-  - name: database    # Gets 6 exclusive CPUs
+  - name: container-1   # Guaranteed - exclusive 2 CPUs
     resources:
-      requests: {cpu: "6", memory: "12Gi"}
-  - name: metrics     # Shares remaining 2 CPU
-  - name: backup      # pool with metrics sidecar
-```
-
-  </Col>
-  <VSep />
-  <Col head="KEP-5366 · KCM Lock Release on Exit" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>Problem:</strong> on KCM rolling update, old leader holds lock until TTL expires → 15s+ failover gap</B>
-      <B sm><strong>What:</strong> KCM releases the lease lock on graceful shutdown signal</B>
-    </div>
-
-```
-Before: SIGTERM → wait 15s lease TTL → new leader
-After:  SIGTERM → release lock → new leader <1s
-```
-
-<div class="code-cap">KEP-5365 · ImageVolumeWithDigest - digest in container status for reproducibility</div>
-
-```yaml
-status:
-  containerStatuses:
-  - imageID: "registry.io/app@sha256:abc123..."
+      requests: {cpu: "2", memory: "2Gi"}
+      limits:   {cpu: "2", memory: "2Gi"}
+  - name: container-2   # Shares remaining 2 CPUs
+    image: example-image
 ```
 
   </Col>
@@ -575,139 +579,396 @@ status:
 
 ---
 layout: feature
-heading: "Topology-Aware Workload Scheduling 🗺️"
-kep: KEP-5732 / 5710
+heading: "ImageVolume With Digest 🔖"
+kep: KEP-5365
+kepUrl: https://github.com/kubernetes/enhancements/issues/5365
+lead: "ImageVolume digests were not advertised in pod status - unlike container image digests - making monitoring, GitOps workflows, and live-migration use cases impossible."
+badge: Alpha
+state: "New in v1.36 - requires CRI support (containerd, CRI-O)"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="New ImageRef field on VolumeMountStatus" kind="amber">
+
+```yaml
+# status.containerStatuses[i].volumeMounts[j]
+volumeMounts:
+- name: my-image-volume
+  mountPath: /mnt/image
+  # ← new field
+  imageRef: "registry.io/app@sha256:abc123..."
+```
+
+  </Col>
+  <VSep />
+  <Col head="Notes" kind="amber">
+
+<div class="quote">"ImageRef is the digest of the image used for this volume. It should have a value that's similar to the pod's status.containerStatuses[i].imageID."</div>
+
+<div class="blist blist--compact">
+  <B sm>Field is optional - only populated for <code>ImageVolume</code> sources</B>
+  <B sm>Digest matches the container's <code>imageID</code> format</B>
+</div>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Gang Scheduling · Topology Aware 🗺️"
+kep: KEP-5732
 kepUrl: https://github.com/kubernetes/enhancements/issues/5732
-lead: "<strong>Problem:</strong> AI/ML training jobs need all N pods scheduled atomically on topology-aligned nodes - or not at all."
+lead: "<strong>KEP-5732 · 5710 · 5547</strong> - AI/ML training jobs need all N pods scheduled atomically, or not at all."
 badge: Alpha
-state: 'Gates: <code>TopologyAwareWorkloadScheduling</code>, <code>WorkloadAwarePreemption</code>, <code>WorkloadWithJob</code>'
+state: "New in v1.36"
 ---
 
 <Cols class="feature__cols--code">
-  <Col head="KEP-5732 · New extension points" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><code>PlacementGenerate</code> + <code>PlacementScore</code> for topology-aware placement</B>
-    </div>
+  <Col head="TopologyAwareWorkloadScheduling" kind="amber">
+
+<div class="quote">"Distributed workloads...often require high-bandwidth and low-latency communication between multiple pods to function efficiently."</div>
+
+<div class="blist blist--compact">
+  <B sm>Without topology awareness, workloads fragment across disparate network domains, degrading performance</B>
+  <B sm>Adds <code>SchedulingConstraints</code> to PodGroup - embedded in kube-scheduler, no external system needed</B>
+</div>
 
 ```yaml
-apiVersion: scheduling.k8s.io/v1alpha2
-kind: PodGroup
-metadata:
-  name: training-workers
+# New field on PodGroup spec:
 spec:
-  schedulingPolicy:
-    gang:
-      minCount: 4        # all 4 schedule or none
   schedulingConstraints:
-    - topologyKey: topology.kubernetes.io/zone
-      whenUnsatisfiable: DoNotSchedule
+    topology:
+    # all pods must land in the same rack
+    - key: "topology.kubernetes.io/rack"
 ```
 
   </Col>
   <VSep />
-  <Col head="Preemption &amp; batch integration" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>KEP-5710 · WorkloadAwarePreemption</strong></B>
-      <B sm>Old: preempt individual pods one by one</B>
-      <B sm>New: preempt the <strong>entire PodGroup</strong> atomically - frees enough resources in one shot</B>
-      <B sm><strong>KEP-5547 · WorkloadWithJob</strong> - <code>Job</code> controller creates <code>Workload</code>/<code>PodGroup</code> objects automatically → gang-scheduling for standard batch Jobs</B>
-    </div>
+  <Col head="Scheduler algorithm - three phases" kind="amber">
+
+<div class="steps">
+  <Step n="1"><strong>Placement Generation</strong> - find candidate node subsets matching topology label values</Step>
+  <Step n="2"><strong>Feasibility Check</strong> - validate all required pods fit within each placement</Step>
+  <Step n="3"><strong>Scoring &amp; Selection</strong> - evaluate placements; pick the highest-scoring option</Step>
+</div>
+
   </Col>
 </Cols>
 
 ---
 layout: feature
-heading: "DRA Alpha Expansion 🧩"
-kep: KEP-5491 + others
-kepUrl: https://github.com/kubernetes/enhancements/issues/5491
+heading: "Gang Scheduling · Workload-Aware Preemption 🛡️"
+kep: KEP-5710
+kepUrl: https://github.com/kubernetes/enhancements/issues/5710
+lead: "Tightly-coupled workloads require ongoing communication between pods to make progress - so disrupting a single pod effectively disrupts the whole workload."
 badge: Alpha
-state: "All new in v1.36"
-stateFull: true
+state: "New in v1.36"
 ---
 
 <Cols class="feature__cols--code">
-  <Col head="Richer selectors &amp; node mapping" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>KEP-5491 · DRAListTypeAttributes</strong> - list-type device attributes for richer selectors</B>
-    </div>
+  <Col head="Priority &amp; disruption at workload level" kind="amber">
 
-```yaml
-# supports: [cuda, rocm, vulkan]
-cel: "device.attributes['driver']
-        .supports.exists(s, s == 'cuda')"
+<div class="quote">"Tightly-coupled workloads can require ongoing communication between multiple pods to make progress...disrupting a single pod of such workload effectively disrupts the whole workload."</div>
+
+<div class="blist blist--compact">
+  <B sm>Extends the <code>Workload</code> and <code>PodGroup</code> APIs with priority and disruption mode</B>
+</div>
+
+```go
+type PodGroupSpec struct {
+  // priority at workload level, not per-pod
+  PriorityClassName *string
+  Priority          *int32
+  // Single = pods disrupted independently
+  // All    = all pods disrupted together
+  DisruptionMode    *DisruptionMode
+}
 ```
 
-  <div class="blist blist--compact">
-    <B sm><strong>KEP-5517 · DRANodeAllocatableResources</strong> - map device resources to node allocatable</B>
-  </div>
+  </Col>
+  <VSep />
+  <Col head="Algorithm" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>Sort potential victim pod groups by priority</B>
+  <B sm>Attempt to reprieve highest-priority victims while keeping placement feasible</B>
+  <B sm>Pod groups preempted as a unit when <code>DisruptionMode=All</code></B>
+</div>
+
+<Callout>Backward compatible - individual pods unaffected.</Callout>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Gang Scheduling · Job Integration 🎯"
+kep: KEP-5547
+kepUrl: https://github.com/kubernetes/enhancements/issues/5547
+lead: "Parallel applications (AI/ML training, MPI jobs) that require all pods to run together or none - gang scheduling - previously had no native Job-level scheduling control."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="WorkloadWithJob" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>Adds a new <code>spec.scheduling</code> field to <code>batch/v1</code> Jobs</B>
+  <B sm>The Job controller translates it into <code>Workload</code> and <code>PodGroup</code> objects automatically</B>
+  <B sm>Without <code>spec.scheduling</code>, a Job defaults to <code>Basic</code> scheduling - fully backward compatible</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="batch/v1 Job with gang scheduling" kind="amber">
+
+```yaml
+spec:
+  parallelism: 4
+  completions: 4
+  completionMode: Indexed
+  scheduling:
+    schedulingPolicy:
+      gang: {}      # minCount defaults to parallelism (4)
+    schedulingConstraints:
+      topology:
+      - level: "topology.kubernetes.io/zone"
+    disruptionMode:
+      all: {}       # all pods disrupted together
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "DRA · List Type Attributes 🧩"
+kep: KEP-5491
+kepUrl: https://github.com/kubernetes/enhancements/issues/5491
+lead: "<strong>Problem:</strong> DRA device attributes could only be scalar - one value per attribute. But a CPU may have adjacency to <strong>multiple PCIe roots</strong> - that's a list, not a scalar."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Scenario: co-locate CPU + GPU + NIC on one PCIe root" kind="amber">
+
+```yaml
+# ResourceSlice - CPU on TWO PCIe roots
+attributes:
+  k8s.io/pcieRoot:
+    strings: ["pci0000:01", "pci0000:02"]
+# GPU: k8s.io/pcieRoot: "pci0000:01"  (scalar)
+# NIC: k8s.io/pcieRoot: "pci0000:01"  (scalar)
+```
+
+  </Col>
+  <VSep />
+  <Col head="ResourceClaim: all three share a root" kind="amber">
+
+```yaml
+spec:
+  requests:
+  - name: "cpu"
+    exactly: {deviceClassName: cpu.example.com}
+  - name: "gpu"
+    exactly: {deviceClassName: gpu.example.com}
+  - name: "nic"
+    exactly: {deviceClassName: nic.example.com}
+  constraints:
+  - requests: ["cpu", "gpu", "nic"]
+    matchAttribute: k8s.io/pcieRoot
+```
+
+  </Col>
+</Cols>
+
+<Callout>Scheduler picks the intersection <code>pci0000:01</code> ✅ · scalar attributes are treated as single-element lists - fully backward compatible</Callout>
+
+---
+layout: feature
+heading: "DRA · Node Allocatable Resources 🧮"
+kep: KEP-5517
+kepUrl: https://github.com/kubernetes/enhancements/issues/5517
+lead: "<strong>Problem:</strong> when DRA manages CPU or memory, the scheduler has two separate accounting systems that don't talk to each other - blind to the fact that DRA draws from the same physical resource."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Devices map to node allocatable" kind="amber">
 
 ```yaml
 devices:
-- name: gpu-0
+- name: cpu0
   nodeAllocatableResourceMappings:
-    cpu: "4"
-    memory: "8Gi"
+    cpu:
+      direct:
+        # claim device = consume 1 real CPU
+        allocationMultiplier: "1"
 ```
+
+<div class="blist blist--compact">
+  <B sm><code>NodeResourcesFit</code> and <code>DynamicResources</code> plugins share one ledger - no overcommit</B>
+  <B sm>Kubelet uses DRA allocations when setting cgroup limits - correct QoS class</B>
+</div>
 
   </Col>
   <VSep />
-  <Col head="Pool status &amp; workload claims" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>KEP-5677 · DRAResourcePoolStatus</strong> - query pool availability <em>before</em> submitting workloads</B>
-    </div>
+  <Col head="Pod status records the allocation" kind="amber">
 
-```bash
-kubectl get resourcepoolstatusrequests -o wide
-# NAME          POOL         AVAILABLE  TOTAL
-# gpu-pool-req  nvidia-h100  12         16
+```yaml
+status:
+  nodeAllocatableResourceClaimStatuses:
+  - resourceClaimName: cpu-claim
+    direct:
+    - name: cpu
+      quantity: "2"
 ```
-
-  <div class="blist blist--compact">
-    <B sm><strong>KEP-5729 · DRAWorkloadResourceClaims</strong> - workloads reference ResourceClaims directly for scheduling-aware allocation</B>
-  </div>
 
   </Col>
 </Cols>
 
 ---
 layout: feature
-heading: "PVC Idle Detection &amp; Kubelet Pods API 💾"
-kep: KEP-5541 / 4188
-kepUrl: https://github.com/kubernetes/enhancements/issues/5541
+heading: "DRA · Resource Pool Status 📊"
+kep: KEP-5677
+kepUrl: https://github.com/kubernetes/enhancements/issues/5677
+lead: "<strong>Problem:</strong> no easy way to see how many devices are available in a pool before submitting a workload."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Ask: create a ResourcePoolStatusRequest" kind="amber">
+
+```yaml
+apiVersion: resource.k8s.io/v1alpha3
+kind: ResourcePoolStatusRequest
+metadata:
+  name: check-gpus
+spec:
+  driver: example.com/gpu
+  poolName: node-1
+  limit: 100
+```
+
+  </Col>
+  <VSep />
+  <Col head="Answer: controller fills in status" kind="amber">
+
+```yaml
+status:
+  poolCount: 2
+  pools:
+  - driver: example.com/gpu
+    poolName: node-1
+    totalDevices: 4
+    allocatedDevices: 3
+    availableDevices: 1
+  conditions:
+  - type: Complete
+    status: "True"
+```
+
+  </Col>
+</Cols>
+
+<Callout>Follows the CSR pattern · requests auto-deleted after 1h (completed) or 24h (pending)</Callout>
+
+---
+layout: feature
+heading: "DRA · ResourceClaims for Workloads 🎟️"
+kep: KEP-5729
+kepUrl: https://github.com/kubernetes/enhancements/issues/5729
+lead: "<strong>Problem:</strong> <code>reservedFor</code> in a ResourceClaim is limited to <strong>256 entries</strong> - and every pod must reference the claim individually by name."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Attach claims to the PodGroup, not each Pod" kind="amber">
+
+```yaml
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata:
+  name: my-podgroup-1
+spec:
+  resourceClaims:
+  - name: pg-claim
+    resourceClaimTemplateName: pg-claim-template
+```
+
+<div class="blist blist--compact">
+  <B sm>Pod uses the same name - controller matches and wires it up</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="What changes" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm><code>reservedFor</code> references the PodGroup - not each individual pod</B>
+  <B sm>ResourceClaim owned by the PodGroup via <code>ownerReferences</code> - auto-deleted when the group is deleted</B>
+  <B sm>The pod's claim "must have the same name and refer to the same ResourceClaim or ResourceClaimTemplate"</B>
+</div>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Ops &amp; Storage 🛠️"
+kep: KEP-5366 / 5541
+kepUrl: https://github.com/kubernetes/enhancements/issues/5366
 badge: Alpha
 state: "Both new in v1.36"
 stateFull: true
 ---
 
 <Cols class="feature__cols--code">
-  <Col head="KEP-5541 · PVCUnusedSinceTime" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>Problem:</strong> no native way to identify idle PVCs - operators manually audit storage costs</B>
-      <B sm><strong>What:</strong> PVC protection controller sets <code>Unused=True</code> + <code>lastTransitionTime</code> when no non-terminal pod references it</B>
-    </div>
+  <Col head="KEP-5366 · ControllerManagerReleaseLeaderElectionLockOnExit" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>Old behavior: on lost leadership the component shuts down and waits for the kubelet to detect it's unhealthy and restart it - unnecessary overhead</B>
+  <B sm>Now: the leader actively releases the Lease object when its context is cancelled, instead of waiting for TTL expiry</B>
+  <B sm>Faster failover without waiting for TTL; controllers terminate without leaking goroutines</B>
+</div>
+
+```
+Before:  SIGTERM → hold lock
+         → wait TTL → standby elected
+After:   SIGTERM → release lock
+         → standby elected faster
+```
+
+  </Col>
+  <VSep />
+  <Col head="KEP-5541 · PersistentVolumeClaimUnusedSinceTime" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>A new <code>Unused</code> condition on PVC status, managed by the PVC protection controller in kube-controller-manager</B>
+  <B sm><code>lastTransitionTime</code> = the "unused since" timestamp</B>
+</div>
 
 ```yaml
+# Last Pod deleted or terminal:
 status:
   conditions:
   - type: Unused
     status: "True"
-    lastTransitionTime: "2026-07-01T10:00:00Z"
-    reason: NoConsumingPods
+    reason: NoPodsUsingPVC
+    lastTransitionTime: "2026-07-01..."
+# New Pod starts referencing:
+  - type: Unused
+    status: "False"
+    reason: PodUsingPVC
 ```
 
-<div class="code-cap">Foundation for automated PVC garbage collection</div>
-
-  </Col>
-  <VSep />
-  <Col head="KEP-4188 · Kubelet Pods API" kind="amber">
-    <div class="blist blist--compact">
-      <B sm><strong>Problem:</strong> workloads must query kube-apiserver to see pod state - fails when the control plane is down</B>
-      <B sm><strong>What:</strong> new gRPC service on <code>/var/lib/kubelet/pods/kubelet.sock</code> - <code>ListPods</code>, <code>GetPod</code>, <code>WatchPods</code></B>
-      <B sm>Served direct from the kubelet cache - works during control plane outages</B>
-    </div>
   </Col>
 </Cols>
-
 
 ---
 layout: section
