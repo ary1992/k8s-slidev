@@ -463,6 +463,320 @@ spec:
 
 ---
 layout: feature
+heading: "DRA · List Type Attributes 🧩"
+kep: KEP-5491
+kepUrl: https://github.com/kubernetes/enhancements/issues/5491
+lead: "<strong>Problem:</strong> DRA device attributes could only be scalar - one value per attribute. But a CPU may have adjacency to <strong>multiple PCIe roots</strong> - that's a list, not a scalar."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Scenario: co-locate CPU + GPU + NIC on one PCIe root" kind="amber">
+
+```yaml
+# ResourceSlice - CPU on TWO PCIe roots
+attributes:
+  k8s.io/pcieRoot:
+    strings: ["pci0000:01", "pci0000:02"]
+# GPU: k8s.io/pcieRoot: "pci0000:01"  (scalar)
+# NIC: k8s.io/pcieRoot: "pci0000:01"  (scalar)
+```
+
+  </Col>
+  <VSep />
+  <Col head="ResourceClaim: all three share a root" kind="amber">
+
+```yaml
+spec:
+  requests:
+  - name: "cpu"
+    exactly: {deviceClassName: cpu.example.com}
+  - name: "gpu"
+    exactly: {deviceClassName: gpu.example.com}
+  - name: "nic"
+    exactly: {deviceClassName: nic.example.com}
+  constraints:
+  - requests: ["cpu", "gpu", "nic"]
+    matchAttribute: k8s.io/pcieRoot
+```
+
+  </Col>
+</Cols>
+
+<Callout>Scheduler picks the intersection <code>pci0000:01</code> ✅ · scalar attributes are treated as single-element lists - fully backward compatible</Callout>
+
+---
+layout: feature
+heading: "DRA · Node Allocatable Resources 🧮"
+kep: KEP-5517
+kepUrl: https://github.com/kubernetes/enhancements/issues/5517
+lead: "<strong>Problem:</strong> when DRA manages CPU or memory, the scheduler has two separate accounting systems that don't talk to each other - blind to the fact that DRA draws from the same physical resource."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Devices map to node allocatable" kind="amber">
+
+```yaml
+devices:
+- name: cpu0
+  nodeAllocatableResourceMappings:
+    cpu:
+      direct:
+        # claim device = consume 1 real CPU
+        allocationMultiplier: "1"
+```
+
+<div class="blist blist--compact">
+  <B sm><code>NodeResourcesFit</code> and <code>DynamicResources</code> plugins share one ledger - no overcommit</B>
+  <B sm>Kubelet uses DRA allocations when setting cgroup limits - correct QoS class</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="Pod status records the allocation" kind="amber">
+
+```yaml
+status:
+  nodeAllocatableResourceClaimStatuses:
+  - resourceClaimName: cpu-claim
+    direct:
+    - name: cpu
+      quantity: "2"
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "DRA · Resource Pool Status 📊"
+kep: KEP-5677
+kepUrl: https://github.com/kubernetes/enhancements/issues/5677
+lead: "<strong>Problem:</strong> no easy way to see how many devices are available in a pool before submitting a workload."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Ask: create a ResourcePoolStatusRequest" kind="amber">
+
+```yaml
+apiVersion: resource.k8s.io/v1alpha3
+kind: ResourcePoolStatusRequest
+metadata:
+  name: check-gpus
+spec:
+  driver: example.com/gpu
+  poolName: node-1
+  limit: 100
+```
+
+  </Col>
+  <VSep />
+  <Col head="Answer: controller fills in status" kind="amber">
+
+```yaml
+status:
+  poolCount: 2
+  pools:
+  - driver: example.com/gpu
+    poolName: node-1
+    totalDevices: 4
+    allocatedDevices: 3
+    availableDevices: 1
+  conditions:
+  - type: Complete
+    status: "True"
+```
+
+  </Col>
+</Cols>
+
+<Callout>Follows the CSR pattern · requests auto-deleted after 1h (completed) or 24h (pending)</Callout>
+
+---
+layout: feature
+heading: "DRA · ResourceClaims for Workloads 🎟️"
+kep: KEP-5729
+kepUrl: https://github.com/kubernetes/enhancements/issues/5729
+lead: "<strong>Problem:</strong> <code>reservedFor</code> in a ResourceClaim is
+  limited to <strong>256 entries</strong> - and every pod must reference the
+  claim individually by name."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Attach claims to the PodGroup, not each Pod" kind="amber">
+
+```yaml
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata:
+  name: my-podgroup-1
+spec:
+  resourceClaims:
+  - name: pg-claim
+    resourceClaimTemplateName: pg-claim-template
+```
+
+<div class="blist blist--compact">
+  <B sm>Pod just uses the same name - controller matches and wires it up</B>
+</div>
+
+```yaml
+spec:
+  resourceClaims:
+  - name: pg-claim
+    resourceClaimTemplateName: pg-claim-template
+```
+
+  </Col>
+  <VSep />
+  <Col head="What changes" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm><code>reservedFor</code> references the PodGroup - not each individual pod</B>
+  <B sm>ResourceClaim owned by the PodGroup via <code>ownerReferences</code> - auto-deleted when the group is deleted</B>
+  <B sm>The pod's claim "must have the same name and refer to the same ResourceClaim or ResourceClaimTemplate"</B>
+</div>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Gang Scheduling · Topology Aware 🗺️"
+kep: KEP-5732
+kepUrl: https://github.com/kubernetes/enhancements/issues/5732
+lead: "<strong>KEP-5732 · 5710 · 5547</strong> - AI/ML training jobs need all N pods scheduled atomically, or not at all."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="TopologyAwareWorkloadScheduling" kind="amber">
+
+<div class="quote">"Distributed workloads...often require high-bandwidth and low-latency communication between multiple pods to function efficiently."</div>
+
+<div class="blist blist--compact">
+  <B sm>Without topology awareness, workloads fragment across disparate network domains, degrading performance</B>
+  <B sm>Adds <code>SchedulingConstraints</code> to PodGroup - embedded in kube-scheduler, no external system needed</B>
+</div>
+
+```yaml
+# New field on PodGroup spec:
+spec:
+  schedulingConstraints:
+    topology:
+    # all pods must land in the same rack
+    - key: "topology.kubernetes.io/rack"
+```
+
+  </Col>
+  <VSep />
+  <Col head="Scheduler algorithm - three phases" kind="amber">
+
+<div class="steps">
+  <Step n="1"><strong>Placement Generation</strong> - find candidate node subsets matching topology label values</Step>
+  <Step n="2"><strong>Feasibility Check</strong> - validate all required pods fit within each placement</Step>
+  <Step n="3"><strong>Scoring &amp; Selection</strong> - evaluate placements; pick the highest-scoring option</Step>
+</div>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Gang Scheduling · Workload-Aware Preemption 🛡️"
+kep: KEP-5710
+kepUrl: https://github.com/kubernetes/enhancements/issues/5710
+lead: "Tightly-coupled workloads require ongoing communication between pods to make progress - so disrupting a single pod effectively disrupts the whole workload."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Priority &amp; disruption at workload level" kind="amber">
+
+<div class="quote">"Tightly-coupled workloads can require ongoing communication between multiple pods to make progress...disrupting a single pod of such workload effectively disrupts the whole workload."</div>
+
+<div class="blist blist--compact">
+  <B sm>Extends the <code>Workload</code> and <code>PodGroup</code> APIs with priority and disruption mode</B>
+</div>
+
+```go
+type PodGroupSpec struct {
+  // priority at workload level, not per-pod
+  PriorityClassName *string
+  Priority          *int32
+  // Single = pods disrupted independently
+  // All    = all pods disrupted together
+  DisruptionMode    *DisruptionMode
+}
+```
+
+  </Col>
+  <VSep />
+  <Col head="Algorithm" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>Sort potential victim pod groups by priority</B>
+  <B sm>Attempt to reprieve highest-priority victims while keeping placement feasible</B>
+  <B sm>Pod groups preempted as a unit when <code>DisruptionMode=All</code></B>
+</div>
+
+<Callout>Backward compatible - individual pods unaffected.</Callout>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Gang Scheduling · Job Integration 🎯"
+kep: KEP-5547
+kepUrl: https://github.com/kubernetes/enhancements/issues/5547
+lead: "Parallel applications (AI/ML training, MPI jobs) that require all pods to run together or none - gang scheduling - previously had no native Job-level scheduling control."
+badge: Alpha
+state: "New in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="WorkloadWithJob" kind="amber">
+
+<div class="blist blist--compact">
+  <B sm>Adds a new <code>spec.scheduling</code> field to <code>batch/v1</code> Jobs</B>
+  <B sm>The Job controller translates it into <code>Workload</code> and <code>PodGroup</code> objects automatically</B>
+  <B sm>Without <code>spec.scheduling</code>, a Job defaults to <code>Basic</code> scheduling - fully backward compatible</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="batch/v1 Job with gang scheduling" kind="amber">
+
+```yaml
+spec:
+  parallelism: 4
+  completions: 4
+  completionMode: Indexed
+  scheduling:
+    schedulingPolicy:
+      gang: {}      # minCount defaults to parallelism (4)
+    schedulingConstraints:
+      topology:
+      - level: "topology.kubernetes.io/zone"
+    disruptionMode:
+      all: {}       # all pods disrupted together
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
 heading: "Sharded List and Watch 📊"
 kep: KEP-5866
 kepUrl: https://github.com/kubernetes/enhancements/issues/5866
@@ -613,310 +927,6 @@ volumeMounts:
   </Col>
 </Cols>
 
----
-layout: feature
-heading: "Gang Scheduling · Topology Aware 🗺️"
-kep: KEP-5732
-kepUrl: https://github.com/kubernetes/enhancements/issues/5732
-lead: "<strong>KEP-5732 · 5710 · 5547</strong> - AI/ML training jobs need all N pods scheduled atomically, or not at all."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="TopologyAwareWorkloadScheduling" kind="amber">
-
-<div class="quote">"Distributed workloads...often require high-bandwidth and low-latency communication between multiple pods to function efficiently."</div>
-
-<div class="blist blist--compact">
-  <B sm>Without topology awareness, workloads fragment across disparate network domains, degrading performance</B>
-  <B sm>Adds <code>SchedulingConstraints</code> to PodGroup - embedded in kube-scheduler, no external system needed</B>
-</div>
-
-```yaml
-# New field on PodGroup spec:
-spec:
-  schedulingConstraints:
-    topology:
-    # all pods must land in the same rack
-    - key: "topology.kubernetes.io/rack"
-```
-
-  </Col>
-  <VSep />
-  <Col head="Scheduler algorithm - three phases" kind="amber">
-
-<div class="steps">
-  <Step n="1"><strong>Placement Generation</strong> - find candidate node subsets matching topology label values</Step>
-  <Step n="2"><strong>Feasibility Check</strong> - validate all required pods fit within each placement</Step>
-  <Step n="3"><strong>Scoring &amp; Selection</strong> - evaluate placements; pick the highest-scoring option</Step>
-</div>
-
-  </Col>
-</Cols>
-
----
-layout: feature
-heading: "Gang Scheduling · Workload-Aware Preemption 🛡️"
-kep: KEP-5710
-kepUrl: https://github.com/kubernetes/enhancements/issues/5710
-lead: "Tightly-coupled workloads require ongoing communication between pods to make progress - so disrupting a single pod effectively disrupts the whole workload."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="Priority &amp; disruption at workload level" kind="amber">
-
-<div class="quote">"Tightly-coupled workloads can require ongoing communication between multiple pods to make progress...disrupting a single pod of such workload effectively disrupts the whole workload."</div>
-
-<div class="blist blist--compact">
-  <B sm>Extends the <code>Workload</code> and <code>PodGroup</code> APIs with priority and disruption mode</B>
-</div>
-
-```go
-type PodGroupSpec struct {
-  // priority at workload level, not per-pod
-  PriorityClassName *string
-  Priority          *int32
-  // Single = pods disrupted independently
-  // All    = all pods disrupted together
-  DisruptionMode    *DisruptionMode
-}
-```
-
-  </Col>
-  <VSep />
-  <Col head="Algorithm" kind="amber">
-
-<div class="blist blist--compact">
-  <B sm>Sort potential victim pod groups by priority</B>
-  <B sm>Attempt to reprieve highest-priority victims while keeping placement feasible</B>
-  <B sm>Pod groups preempted as a unit when <code>DisruptionMode=All</code></B>
-</div>
-
-<Callout>Backward compatible - individual pods unaffected.</Callout>
-
-  </Col>
-</Cols>
-
----
-layout: feature
-heading: "Gang Scheduling · Job Integration 🎯"
-kep: KEP-5547
-kepUrl: https://github.com/kubernetes/enhancements/issues/5547
-lead: "Parallel applications (AI/ML training, MPI jobs) that require all pods to run together or none - gang scheduling - previously had no native Job-level scheduling control."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="WorkloadWithJob" kind="amber">
-
-<div class="blist blist--compact">
-  <B sm>Adds a new <code>spec.scheduling</code> field to <code>batch/v1</code> Jobs</B>
-  <B sm>The Job controller translates it into <code>Workload</code> and <code>PodGroup</code> objects automatically</B>
-  <B sm>Without <code>spec.scheduling</code>, a Job defaults to <code>Basic</code> scheduling - fully backward compatible</B>
-</div>
-
-  </Col>
-  <VSep />
-  <Col head="batch/v1 Job with gang scheduling" kind="amber">
-
-```yaml
-spec:
-  parallelism: 4
-  completions: 4
-  completionMode: Indexed
-  scheduling:
-    schedulingPolicy:
-      gang: {}      # minCount defaults to parallelism (4)
-    schedulingConstraints:
-      topology:
-      - level: "topology.kubernetes.io/zone"
-    disruptionMode:
-      all: {}       # all pods disrupted together
-```
-
-  </Col>
-</Cols>
-
----
-layout: feature
-heading: "DRA · List Type Attributes 🧩"
-kep: KEP-5491
-kepUrl: https://github.com/kubernetes/enhancements/issues/5491
-lead: "<strong>Problem:</strong> DRA device attributes could only be scalar - one value per attribute. But a CPU may have adjacency to <strong>multiple PCIe roots</strong> - that's a list, not a scalar."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="Scenario: co-locate CPU + GPU + NIC on one PCIe root" kind="amber">
-
-```yaml
-# ResourceSlice - CPU on TWO PCIe roots
-attributes:
-  k8s.io/pcieRoot:
-    strings: ["pci0000:01", "pci0000:02"]
-# GPU: k8s.io/pcieRoot: "pci0000:01"  (scalar)
-# NIC: k8s.io/pcieRoot: "pci0000:01"  (scalar)
-```
-
-  </Col>
-  <VSep />
-  <Col head="ResourceClaim: all three share a root" kind="amber">
-
-```yaml
-spec:
-  requests:
-  - name: "cpu"
-    exactly: {deviceClassName: cpu.example.com}
-  - name: "gpu"
-    exactly: {deviceClassName: gpu.example.com}
-  - name: "nic"
-    exactly: {deviceClassName: nic.example.com}
-  constraints:
-  - requests: ["cpu", "gpu", "nic"]
-    matchAttribute: k8s.io/pcieRoot
-```
-
-  </Col>
-</Cols>
-
-<Callout>Scheduler picks the intersection <code>pci0000:01</code> ✅ · scalar attributes are treated as single-element lists - fully backward compatible</Callout>
-
----
-layout: feature
-heading: "DRA · Node Allocatable Resources 🧮"
-kep: KEP-5517
-kepUrl: https://github.com/kubernetes/enhancements/issues/5517
-lead: "<strong>Problem:</strong> when DRA manages CPU or memory, the scheduler has two separate accounting systems that don't talk to each other - blind to the fact that DRA draws from the same physical resource."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="Devices map to node allocatable" kind="amber">
-
-```yaml
-devices:
-- name: cpu0
-  nodeAllocatableResourceMappings:
-    cpu:
-      direct:
-        # claim device = consume 1 real CPU
-        allocationMultiplier: "1"
-```
-
-<div class="blist blist--compact">
-  <B sm><code>NodeResourcesFit</code> and <code>DynamicResources</code> plugins share one ledger - no overcommit</B>
-  <B sm>Kubelet uses DRA allocations when setting cgroup limits - correct QoS class</B>
-</div>
-
-  </Col>
-  <VSep />
-  <Col head="Pod status records the allocation" kind="amber">
-
-```yaml
-status:
-  nodeAllocatableResourceClaimStatuses:
-  - resourceClaimName: cpu-claim
-    direct:
-    - name: cpu
-      quantity: "2"
-```
-
-  </Col>
-</Cols>
-
----
-layout: feature
-heading: "DRA · Resource Pool Status 📊"
-kep: KEP-5677
-kepUrl: https://github.com/kubernetes/enhancements/issues/5677
-lead: "<strong>Problem:</strong> no easy way to see how many devices are available in a pool before submitting a workload."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="Ask: create a ResourcePoolStatusRequest" kind="amber">
-
-```yaml
-apiVersion: resource.k8s.io/v1alpha3
-kind: ResourcePoolStatusRequest
-metadata:
-  name: check-gpus
-spec:
-  driver: example.com/gpu
-  poolName: node-1
-  limit: 100
-```
-
-  </Col>
-  <VSep />
-  <Col head="Answer: controller fills in status" kind="amber">
-
-```yaml
-status:
-  poolCount: 2
-  pools:
-  - driver: example.com/gpu
-    poolName: node-1
-    totalDevices: 4
-    allocatedDevices: 3
-    availableDevices: 1
-  conditions:
-  - type: Complete
-    status: "True"
-```
-
-  </Col>
-</Cols>
-
-<Callout>Follows the CSR pattern · requests auto-deleted after 1h (completed) or 24h (pending)</Callout>
-
----
-layout: feature
-heading: "DRA · ResourceClaims for Workloads 🎟️"
-kep: KEP-5729
-kepUrl: https://github.com/kubernetes/enhancements/issues/5729
-lead: "<strong>Problem:</strong> <code>reservedFor</code> in a ResourceClaim is limited to <strong>256 entries</strong> - and every pod must reference the claim individually by name."
-badge: Alpha
-state: "New in v1.36"
----
-
-<Cols class="feature__cols--code">
-  <Col head="Attach claims to the PodGroup, not each Pod" kind="amber">
-
-```yaml
-apiVersion: scheduling.k8s.io/v1beta1
-kind: PodGroup
-metadata:
-  name: my-podgroup-1
-spec:
-  resourceClaims:
-  - name: pg-claim
-    resourceClaimTemplateName: pg-claim-template
-```
-
-<div class="blist blist--compact">
-  <B sm>Pod uses the same name - controller matches and wires it up</B>
-</div>
-
-  </Col>
-  <VSep />
-  <Col head="What changes" kind="amber">
-
-<div class="blist blist--compact">
-  <B sm><code>reservedFor</code> references the PodGroup - not each individual pod</B>
-  <B sm>ResourceClaim owned by the PodGroup via <code>ownerReferences</code> - auto-deleted when the group is deleted</B>
-  <B sm>The pod's claim "must have the same name and refer to the same ResourceClaim or ResourceClaimTemplate"</B>
-</div>
-
-  </Col>
-</Cols>
 
 ---
 layout: feature
@@ -979,44 +989,145 @@ small: true
 
 ---
 layout: feature
-heading: "StrictIPCIDRValidation - Now On By Default ⚠️"
+heading: "StrictIPCIDRValidation - On By Default ⚠️"
 kep: KEP-4858
 kepUrl: https://github.com/kubernetes/enhancements/issues/4858
-lead: "kube-apiserver now rejects IP addresses and CIDRs with leading zeros. These are ambiguous - some parsers treat them as octal, others as decimal."
+lead: "kube-apiserver now rejects four previously-accepted IP / CIDR patterns that are ambiguous across parsers."
 badge: Breaking
-state: 'Gate <code>StrictIPCIDRValidation</code> enabled by default in v1.36'
+state: "Gate <code>StrictIPCIDRValidation</code> enabled by default in v1.36"
 ---
 
-<Callout kind="amber"><strong>Action required:</strong> Audit Shoot network CIDRs, node CIDRs, and service CIDRs for leading zeros before upgrading.</Callout>
+| Pattern | Example | Why rejected |
+|---|---|---|
+| IPv4 with leading zeros | `012.000.001.002` | decimal vs octal ambiguity (CVE-2021-29923) |
+| IPv4-mapped IPv6 | `::ffff:1.2.3.4` | ambiguous cross-system interpretation |
+| Interface address CIDR | `192.12.2.8/24` (host bits set) | context-dependent: use `192.12.2.0/24` |
+| Zone identifiers | `fe80::1234%eth0` | network interface spec not valid in API |
 
-<div class="blist">
-  <B>Affected fields: <code>Service.spec.clusterIP</code>, <code>Node.spec.podCIDR</code>, NetworkPolicy selectors, etc.</B>
-  <B>Example: <code>010.0.0.1</code> is now rejected - use <code>10.0.0.1</code></B>
-  <B>Feature gate is on by default - can still be disabled in v1.36 as a temporary escape hatch</B>
-</div>
+<Callout kind="amber"><strong>Action:</strong> audit Shoot CIDRs, node CIDRs, and service CIDRs for these patterns before upgrading to 1.36.</Callout>
 
 ---
 layout: feature
-heading: "git-repo Volume Removed &amp; Other Removals 🗑️"
-kep: KEP-5040 + others
+heading: "Deprecating Service.spec.externalIPs 🧼"
+kep: KEP-5707
+kepUrl: https://github.com/kubernetes/enhancements/issues/5707
+lead: "<strong>Phase 1 in v1.36:</strong> deprecation warnings when the field is used; the <code>AllowServiceExternalIPs</code> gate is introduced (default <strong>true</strong> - no immediate breakage)."
+badge: Breaking
+state: "Deprecation begins in v1.36"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="Why deprecated - three problems" kind="red">
+
+<div class="blist blist--compact">
+  <B sm>"Any user with permission to create or modify Services can claim arbitrary IP addresses, including IPs that may be in use by other systems"</B>
+  <B sm>No built-in validation that specified IPs are available, routable, or authorized</B>
+  <B sm>Better alternatives exist: LoadBalancer services, Gateway API, Ingress</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="Deprecation timeline" kind="red">
+
+| Version | Change |
+|---|---|
+| v1.36 | Deprecation warnings · gate = true |
+| v1.40 | Gate defaults to **false** · kube-proxy stops supporting externalIPs |
+| v1.43 | Gate locked · kube-proxy code removed |
+
+<div class="blist blist--compact">
+  <B sm><strong>Migration paths:</strong> LoadBalancer service · Gateway API · Ingress controller</B>
+</div>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "GitRepoVolumeDriver Locked to Disabled 🗑️"
+kep: KEP-5040
 kepUrl: https://github.com/kubernetes/enhancements/issues/5040
+lead: "\"Remove a vector for remote code execution through an ancient and unmaintained volume plugin.\" CVE-2024-10220 showed it can gain root-level RCE on cluster nodes."
+badge: Breaking
+state: "Gate locked in v1.36 - code removal planned for v1.39"
+---
+
+<Cols class="feature__cols--code">
+  <Col head="What changed" kind="red">
+
+| Version | Change |
+|---|---|
+| v1.33 | gate introduced, **disabled by default** |
+| v1.36 | gate **locked** - can no longer re-enable |
+| v1.39 | code removal and gate elimination |
+
+<div class="blist blist--compact">
+  <B sm>Pods with <code>gitRepo</code> volumes are admitted by kube-apiserver but kubelet <strong>fails to run them</strong> with an error</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="Migration: initContainer + emptyDir" kind="red">
+
+```yaml
+initContainers:
+- name: git-sync
+  image: registry.k8s.io/git-sync/git-sync:v4
+  args: ["--repo=https://github.com/...",
+         "--root=/git"]
+  volumeMounts:
+  - name: git-data
+    mountPath: /git
+volumes:
+- name: git-data
+  emptyDir: {}
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Removed APIs 🗑️"
+kep: KEP-2702 + others
+kepUrl: https://github.com/kubernetes/enhancements/issues/2702
+badge: Breaking
+state: "Removed in v1.36"
 stateFull: true
 ---
 
-<Cols>
-  <Col head="Removed in v1.36" kind="red">
-    <B mark="del" sm><strong>git-repo volume plugin</strong> - locked disabled, no opt-out. Migrate to init containers + <code>git clone</code></B>
-    <B mark="del" sm><strong>autoscaling/v2beta1 and v2beta2</strong> - removed. Migrate HPAs to <code>autoscaling/v2</code></B>
-    <B mark="del" sm><strong>scheduling.k8s.io/v1alpha1</strong> - replaced by <code>v1alpha2</code></B>
-    <B mark="del" sm><strong>CSIMigrationPortworx gate</strong> - Portworx in-tree driver fully removed; CSI only</B>
-    <B mark="del" sm><strong>kubeadm flex-volume support</strong> - removed; migrate to CSI drivers</B>
+<Cols class="feature__cols--code">
+  <Col head="autoscaling/v2beta1 &amp; v2beta2 removed" kind="red">
+
+<div class="blist blist--compact">
+  <B sm>Both deprecated when <code>autoscaling/v2</code> went GA in v1.23 (KEP-2702) - v1.36 is the removal milestone</B>
+  <B sm>"Any HPA objects stored in your code repository (all your YAML files) must stop using the v2beta1 format"</B>
+</div>
+
+| v2beta | v2 stable |
+|---|---|
+| `Min` / `Max` | `MinChange` / `MaxChange` |
+| `Disabled` | `ScalingDisabled` |
+| `Resource` (container) | `PodResource` |
+
   </Col>
   <VSep />
-  <Col head="Deprecated / Behavior changes" kind="red">
-    <B mark="warn" sm><strong>AllowServiceExternalIPs</strong> - <code>spec.externalIPs</code> deprecated; future removal planned</B>
-    <B mark="warn" sm><strong>MaxUnavailableStatefulSet</strong> - back to disabled; was accidentally on in v1.35.0-1.35.3 (deadlock #137409)</B>
-    <B mark="warn" sm><strong>SchedulerAsyncAPICalls</strong> - disabled due to API client throttling performance issues</B>
-    <B mark="warn" sm><strong>DRA Granular Status Auth</strong> - Beta/on: DRA drivers need explicit RBAC grants for subresources or updates will be rejected</B>
+  <Col head="scheduling.k8s.io/v1alpha1 removed" kind="red">
+
+<div class="blist blist--compact">
+  <B sm>Replaced by <code>v1alpha2</code>: v1alpha1 embedded PodGroups in <code>Workload</code> spec - "challenges around immutability, scaling, and lifecycle"</B>
+</div>
+
+| | v1alpha1 | v1alpha2 |
+|---|---|---|
+| PodGroup | embedded | standalone |
+| Pod ref | `spec.workloadRef` | `spec.schedulingGroup` |
+| field | `podGroups` | `podGroupTemplates` |
+
+<div class="blist blist--compact">
+  <B sm>Existing <code>PodGroup</code> objects remain in etcd but are ignored - no automatic migration</B>
+</div>
+
   </Col>
 </Cols>
 
@@ -1030,26 +1141,25 @@ small: true
 ---
 layout: feature
 heading: "Gardener Support for Kubernetes v1.36 🪴"
-kep: PR #14924
+kep: "PR #14924"
 kepUrl: https://github.com/gardener/gardener/pull/14924
 ---
 
 <Cols>
-  <Col head="What changed in Gardener" kind="green">
-    <B sm>Feature gates updated for v1.36 - locked gates removed, new gates registered</B>
-    <B sm>API group changes: <code>autoscaling/v2beta1+2</code> removed, <code>scheduling.k8s.io/v1alpha1</code> replaced</B>
-    <B sm>Admission plugins and controllers updated for new v1.36 defaults</B>
-    <B sm>DaemonSet helper image bump + kubeadm <code>v1beta4</code> migration for HA webhooks</B>
-    <B sm>kindest/node bumped to v1.36.1 for local development and CI</B>
-    <B sm>Adapting <strong>DeclarativeValidation</strong>: validation-gen markers applied to Gardener types where applicable</B>
+  <Col head="Core support" kind="green">
+    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/14924">#14924</a> - <strong>Core support PR</strong></B>
+    <B sm>Feature gates, API groups, admission plugins, controllers updated</B>
+    <B sm>DaemonSet helper synced from upstream 1.36</B>
+    <B sm>New KCM controllers disabled for workerless shoots (<code>podgroup-protection</code>, <code>resourcepoolstatusrequest</code>)</B>
+    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15002">#15002</a> - <strong>Go dependency bump</strong></B>
+    <B sm><code>k8s.io/*</code> → <code>v0.36</code> · <code>sigs.k8s.io/controller-runtime</code> → <code>v0.24</code></B>
+    <B sm>Removed APIs: <code>autoscaling/v2beta1</code>, <code>WebhookAdmissionConfiguration/v1alpha1</code>, <code>scheduling/v1alpha1</code></B>
   </Col>
   <VSep />
-  <Col head="Action items for operators" kind="amber">
-    <B mark="!" sm><strong>Audit CIDRs</strong> for leading zeros in all Shoot specs before upgrading (<code>StrictIPCIDRValidation</code>)</B>
-    <B mark="!" sm><strong>Migrate HPAs</strong> from <code>autoscaling/v2beta1/2</code> to <code>autoscaling/v2</code> in seed and shoot clusters</B>
-    <B mark="!" sm><strong>Check DRA RBAC</strong> if DRA is in use - drivers need explicit subresource grants</B>
-    <B mark="!" sm><strong>Verify WebSocket</strong> compatibility for shoot API server ingress (exec/attach/portforward)</B>
-    <B sm><strong>Consider enabling</strong> PSI metrics in Gardener monitoring dashboards now that the gate is GA</B>
+  <Col head="Tooling, dev &amp; tests" kind="amber">
+    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15126">#15126</a> - <strong>Local dev setup</strong>: <code>kindest/node</code> image updated to <code>v1.36.1</code></B>
+    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15221">#15221</a> - <strong>Testing</strong>: envtest used in integration tests updated to 1.36</B>
+    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15358">#15358</a> - <strong>e2e Test</strong>: e2e tests running with Kubernetes v1.36</B>
   </Col>
 </Cols>
 
