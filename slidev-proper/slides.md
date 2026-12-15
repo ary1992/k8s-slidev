@@ -417,7 +417,7 @@ heading: "Fresh off<br/>the Press 🗞️"
 
 ---
 layout: feature
-heading: "Admission Policies That Can't Be Deleted ⭐"
+heading: "ManifestBasedAdmissionControlConfig : Admission Policies That Can't Be Deleted ⭐"
 kep: KEP-5793
 kepUrl: https://github.com/kubernetes/enhancements/issues/5793
 lead: "<strong>Problem:</strong> today's admission policies live in etcd - a privileged user can just delete them, and they don't enforce during bootstrap or etcd outages."
@@ -460,6 +460,19 @@ spec:
 
   </Col>
 </Cols>
+
+<!--
+KEP-5793 · https://www.kubernetes.dev/resources/keps/5793/
+
+today's admission policies live in etcd. That means there is a window at apiserver startup where no policies are enforced — etcd might not be ready yet. And a privileged user can simply delete the policy you're counting on.
+
+The solution is adding one line in AdmissionConfiguration — staticManifestsDir. The apiserver reads every file in that directory at startup, before it serves its first request. It won't mark itself Ready until all files load cleanly.
+
+The YAML shows what a policy file looks like. The name ends in .static.k8s.io — that suffix is reserved, so no one can create a REST-based object with the same name. The policy itself uses a CEL expression to reject pods with privileged containers, with failurePolicy: Fail meaning the pod is denied if the policy check cannot complete.
+
+Manifest-based objects use a reserved .static.k8s.io suffix that cannot be used by REST-based objects. When the feature gate is enabled, creation of REST-based admission objects with names ending in .static.k8s.io is blocked. Objects loaded from disk are not exposed via the REST API that means kubectl delete command will not work in this case.
+
+-->
 
 ---
 layout: feature
@@ -506,6 +519,20 @@ spec:
 
 <Callout>Scheduler picks the intersection <code>pci0000:01</code> ✅ · scalar attributes are treated as single-element lists - fully backward compatible</Callout>
 
+<!--
+KEP-5491 · https://www.kubernetes.dev/resources/keps/5491/
+
+DRA attributes were scalar — one value per attribute. But for certain types of topological relationships, scalar values are insufficient.  a CPU may have adjacency to multiple PCIe roots.
+
+The CPU device has a list attribute — two PCIe roots. The GPU and NIC each have a single PCIe root, which still works because scalar values are treated as single-element lists.
+
+The second block shows the ResourceClaim. It requests one CPU, one GPU, and one NIC. The constraint — matchAttribute: k8s.io/pcieRoot — means the intersection of all the list values among these three candidate devices must be non-empty. In other words, all three must share at least one common PCIe root.
+
+cpu-0 has [pci0000:01, pci0000:02], gpu-0 has pci0000:01, nic-0 has pci0000:01. The intersection is pci0000:01 — constraint satisfied.
+
+For backward compatibility scalar values are treated as single-element lists, so existing device drivers work without any changes.
+-->
+
 ---
 layout: feature
 heading: "DRA · Node Allocatable Resources 🧮"
@@ -549,6 +576,21 @@ status:
 
   </Col>
 </Cols>
+
+<!--
+KEP-5517 · https://www.kubernetes.dev/resources/keps/5517/
+
+when DRA manages CPU or memory, the scheduler has two separate accounting systems that don't talk to each other. The same underlying physical resource is advertised and consumed through two parallel, uncoordinated mechanisms.
+
+One of the failure schenario from the KEP:
+
+scheduler-level oversubscription. The NodeResourcesFit plugin tracks standard requests, the DynamicResources plugin tracks DRA allocations — independently. The scheduler is completely blind to the fact that the DRA draws from the same physical resource. As a result it places more pods than the node can physically support.
+
+
+The fix shown in the first YAML block: devices declare how they map to node allocatable resources using nodeAllocatableResourceMappings field. The NodeResourcesFit and DynamicResources plugins then synchronize their accounting into a single authoritative ledger. 
+
+The kubelet incorporates DRA allocations when configuring cgroups, and the pod status records the actual allocation in nodeAllocatableResourceClaimStatuses. The quantity "2" means 2 devices were allocated, each with allocationMultiplier "1" — so 2 CPUs deducted from node allocatable.
+-->
 
 ---
 layout: feature
@@ -596,6 +638,16 @@ status:
 </Cols>
 
 <Callout>Follows the CSR pattern · requests auto-deleted after 1h (completed) or 24h (pending)</Callout>
+
+<!--
+KEP-5677 · https://www.kubernetes.dev/resources/keps/5677/
+
+"There is no easy way to see how many devices are available". ResourceSlices store capacity data and ResourceClaims track consumption, but there is no API-level distinction between available and allocated capacity. The KEP introduces ResourcePoolStatusRequest
+
+you can create a ResourcePoolStatusRequest, specify the driver and optional pool name, and the controller fills in the status with totalDevices, allocatedDevices, and availableDevices. You get the answer in one API call.
+
+It follows Certificate Signing Request pattern means the controller processes each request exactly once — it skips requests that already have status. The auto-deletion (1h for completed, 24h for pending) means no manual cleanup.
+-->
 
 ---
 layout: feature
@@ -647,12 +699,26 @@ spec:
   </Col>
 </Cols>
 
+<!--
+KEP-5729 · https://www.kubernetes.dev/resources/keps/5729/
+
+The current limit of 256 entries in a ResourceClaim's status.reservedFor list means a device can be shared by up to 256 pods. This KEP targets the use case where a user wants to share a single ResourceClaim among more than 256 pods. That opens up the possibility for DRA to orchestrate scheduling large groups of pods that all share a large device.
+
+
+yaml example:
+attach ResourceClaims to the PodGroup, not each pod. The controller creates one ResourceClaim from the template for the group.
+
+The pod's claim uses the same name and refers to the same ResourceClaim or ResourceClaimTemplate as the PodGroup's claim. The controller then wires the reservation to the PodGroup rather than to each pod, bypassing the 256 limit entirely.
+
+reservedFor now references one PodGroup entry instead of potentially hundreds of pod entries. And the ResourceClaim is owned by the PodGroup via ownerReferences — so when the PodGroup is deleted, the claim is cleaned up automatically.
+-->
+
 ---
 layout: feature
 heading: "Gang Scheduling · Topology Aware 🗺️"
 kep: KEP-5732
 kepUrl: https://github.com/kubernetes/enhancements/issues/5732
-lead: "<strong>KEP-5732 · 5710 · 5547</strong> - AI/ML training jobs need all N pods scheduled atomically, or not at all."
+lead:
 badge: Alpha
 state: "New in v1.36"
 ---
@@ -689,12 +755,27 @@ spec:
   </Col>
 </Cols>
 
+<!--
+KEP-5732: distributed workloads requiring high-bandwidth and low-latency communication between multiple pods to function efficiently. 
+
+"workloads may be fragmented across disparate network domains, drastically degrading performance and wasting the potential of expensive hardware."
+
+New field schedulingConstraints is introduced on PodGroup spec where we can specify the node label under topology key
+
+The algorithm operates in three phases: 
+
+placement generation identifies candidate node subsets where all pods can land; 
+
+feasibility checking validates whether all required pods fit; 
+
+scoring and selection picks the highest-scoring placement.
+-->
+
 ---
 layout: feature
 heading: "Gang Scheduling · Workload-Aware Preemption 🛡️"
 kep: KEP-5710
 kepUrl: https://github.com/kubernetes/enhancements/issues/5710
-lead: "Tightly-coupled workloads require ongoing communication between pods to make progress - so disrupting a single pod effectively disrupts the whole workload."
 badge: Alpha
 state: "New in v1.36"
 ---
@@ -734,12 +815,24 @@ type PodGroupSpec struct {
   </Col>
 </Cols>
 
+<!--
+KEP-5710: Tightly-coupled workloads require ongoing communication between pods to make progress - so disrupting a single pod effectively disrupts the whole workload.
+
+The core problem is that the existing preemption mechanism doesn't address these needs due to its pod-centric nature. When a single pod of a coordinated workload is preempted, "even if the rest of the pods are still running, they are not able to make any progress." So pod-level preemption wastes resources — the surviving pods keep running but do nothing useful.
+
+the DisruptionMode field on PodGroupSpec controls whether pods in a group preempt together (All — the whole group is preempted as a unit) or independently (Single — current pod-by-pod behavior). The PriorityClassName and Priority fields allow priority to be set at the workload level rather than duplicated on every pod. 
+
+The algorithm sorts potential victims by priority and attempts to reprieve the highest-priority victims while keeping the placement feasible.
+-->
+
 ---
 layout: feature
 heading: "Gang Scheduling · Job Integration 🎯"
 kep: KEP-5547
 kepUrl: https://github.com/kubernetes/enhancements/issues/5547
-lead: "Parallel applications (AI/ML training, MPI jobs) that require all pods to run together or none - gang scheduling - previously had no native Job-level scheduling control."
+lead: "Parallel applications that require all pods to
+  run together or none - gang scheduling - previously had no native Job-level
+  scheduling control."
 badge: Alpha
 state: "New in v1.36"
 ---
@@ -775,12 +868,32 @@ spec:
   </Col>
 </Cols>
 
+<!--
+KEP-5547: The Job Controller historically created pods independently without workload-aware scheduling constraints. The v1.36 alpha brought gang scheduling to the Job controller and resolves that gap.
+
+The spec.scheduling field on batch/v1 Job is the key addition.
+
+The YAML is a batch/v1 Job with spec.scheduling added.
+
+parallelism: 4 and completions: 4 — this is a standard indexed Job with 4 workers.
+
+schedulingPolicy.gang: {} — enables gang scheduling. minCount is not set, so it defaults to parallelism (4). This means all 4 pods must be schedulable at the same time or none are scheduled.
+
+schedulingConstraints.topology[].level: "topology.kubernetes.io/zone" — all 4 pods must land in the same zone. The level field maps to a node label key used to identify the topology domain.
+
+disruptionMode.all: {} — if any pod in this Job needs to be preempted, all pods in the group are preempted together rather than one at a time. This prevents the situation where remaining pods are running but making no progress.
+
+When spec.scheduling is omitted, the controller resolves to Basic scheduling.
+-->
+
 ---
 layout: feature
 heading: "Sharded List and Watch 📊"
 kep: KEP-5866
 kepUrl: https://github.com/kubernetes/enhancements/issues/5866
-lead: "\"Every replica still receives the full stream of events, paying the CPU and network cost to deserialize everything, only to discard items not belonging to their shard.\""
+lead: "\"Every replica still receives the full stream of events, paying the CPU
+  and network cost to deserialize everything, only to discard items not
+  belonging to their shard.\""
 badge: Alpha
 state: "New in v1.36"
 ---
@@ -812,6 +925,17 @@ GET /api/v1/pods?watch=true
 
   </Col>
 </Cols>
+
+<!--
+KEP-5866: 
+Controllers like kube-state-metrics already implement horizontal sharding, but every replica still receives the full stream of events, paying the CPU and network cost to deserialize everything, only to discard items not belonging to their shard. 
+This results in wasted network bandwidth (N replicas × full stream) and wasted CPU and memory on processing irrelevant events. 
+
+The shardSelector query parameter moves filtering upstream to the API server. 
+Replica 0 gets only pods whose UID hash falls in the lower half, Replica 1 gets the upper half. 
+The hash uses FNV-1a on metadata.uid, consistent across all apiserver replicas. 
+Multiple ranges can be specified with || for more flexible partitioning.
+-->
 
 ---
 layout: feature
@@ -850,14 +974,39 @@ stateFull: true
   </Col>
 </Cols>
 
+<!--
+KEP-5808: 
+Classic histograms have two problems. The first is storage — every histogram creates one time series per bucket, plus _count and _sum. Multiply that across hundreds of Kubernetes metrics and it adds up quickly.
+
+The second problem is accuracy. Buckets are fixed at compile time, so if your actual data doesn't align with them, you lose resolution. for example — a request taking 1 microsecond and one taking 4 milliseconds both fall into the same le="0.005" bucket. That's a 4000x difference in latency that becomes completely invisible to you.
+
+Native histograms solve both: exponential bucket boundaries adjust automatically to the data, and you get far fewer time series. 
+both formats are exposed at the same time — clients that ask for native format get it, older clients get classic buckets. 
+Native histograms are supported from Prometheus 2.40+; 
+from Prometheus 3.0+ they are a stable feature and can be enabled per-job with scrape_native_histograms: true.
+
+KEP-5825:
+CRI List* RPCs return all results in a single unary response with no way to break up large result sets. 
+The KEP documents two real GitHub issues — gRPC limit exceeded at ~11,000 containers and ~14,000 pod sandboxes. When the 16 MB limit is hit, the RPC fails completely, not gracefully.
+
+new StreamContainers and StreamPodSandboxes RPCs send one item per message. The runtime sends nil when done, closing the stream. 
+Kubelet aggregates into a single list so existing callers are unaffected. 
+If the runtime returns UNIMPLEMENTED, kubelet falls back to the unary RPC automatically.
+-->
+
 ---
 layout: feature
 heading: "Pod-Level Resource Managers 📐"
 kep: KEP-5526
 kepUrl: https://github.com/kubernetes/enhancements/issues/5526
-lead: "The Kubelet's Topology, CPU, and Memory Managers operate per-container and cannot use <code>pod.spec.resources</code> as the basis for NUMA alignment. For high-performance workloads, minimizing latency requires all pod resources on the same NUMA node."
+lead: "The Kubelet's Topology, CPU, and Memory Managers operate per-container
+  and cannot use <code>pod.spec.resources</code> as the basis for
+  NUMA(Non-Uniform Memory Access) alignment. For high-performance workloads,
+  minimizing latency requires all pod resources on the same NUMA node."
 badge: Alpha
-state: "New in v1.36 - requires <code>PodLevelResources</code> + <code>PodLevelResourceManagers</code> gates · static CPU / Static memory policies only"
+state: "New in v1.36 - requires <code>PodLevelResources</code> +
+  <code>PodLevelResourceManagers</code> gates · static CPU / Static memory
+  policies only"
 ---
 
 <Cols class="feature__cols--code">
@@ -867,8 +1016,6 @@ state: "New in v1.36 - requires <code>PodLevelResources</code> + <code>PodLevelR
   <B sm><strong>Pod scope</strong> - secures a single NUMA-aligned pool for the whole pod; partitioned into exclusive slices for Guaranteed containers and a shared pool for the rest</B>
   <B sm><strong>Container scope</strong> - per-container alignment preserved; non-Guaranteed containers run in the node shared pool</B>
 </div>
-
-<Callout>Lets ML engineers deploy a training container with sidecars where the primary container gets exclusive NUMA-aligned resources and helpers share the remaining pool - all within one <code>Guaranteed</code> pod.</Callout>
 
   </Col>
   <VSep />
@@ -891,12 +1038,30 @@ spec:
   </Col>
 </Cols>
 
+<!--
+KEP-5526: 
+The Kubelet's Topology, CPU, and Memory Managers operate per-container and cannot use pod.spec.resources as the basis for NUMA alignment.  
+Minimizing memory and CPU latency is best achieved by ensuring all of a pod's resources are allocated from the same NUMA node.
+
+The two models . 
+Pod scope secures a single NUMA-aligned pool for the whole pod, then partitions it — guaranteed containers get exclusive slices, the rest share what remains. 
+Container scope preserves the existing per-container alignment behavior.
+
+Here is an example yaml:
+The pod-level budget is 4 CPUs total. 
+container-1 requests 2 CPUs with matching limits — making it Guaranteed — so it gets an exclusive 2-CPU allocation. container-2 has no resource requests, so it shares the remaining 2 CPUs from the pod pool.
+
+both PodLevelResources and PodLevelResourceManagers feature gates must be enabled, and only static CPU Manager and Static Memory Manager policies are supported.
+-->
+
 ---
 layout: feature
 heading: "ImageVolume With Digest 🔖"
 kep: KEP-5365
 kepUrl: https://github.com/kubernetes/enhancements/issues/5365
-lead: "ImageVolume digests were not advertised in pod status - unlike container image digests - making monitoring, GitOps workflows, and live-migration use cases impossible."
+lead: "ImageVolume digests were not advertised in pod status - unlike container
+  image digests - making monitoring, GitOps workflows, and live-migration use
+  cases impossible."
 badge: Alpha
 state: "New in v1.36 - requires CRI support (containerd, CRI-O)"
 ---
@@ -927,6 +1092,15 @@ volumeMounts:
   </Col>
 </Cols>
 
+<!--
+KEP-5365: 
+ImageVolume digests were not advertised in pod status — unlike container image digests, making monitoring, GitOps workflows, and live-migration in KubeVirt difficult. Container image digests are already available in containerStatuses, and ImageVolumes should have the same capability for the same reasons.
+
+new field — ImageRef in VolumeMountStatus. 
+ImageRef is the digest of the image used for this volume. It should have a value that's similar to the pod's status.containerStatuses[i].imageID. 
+The field is optional and only populated for ImageVolume sources — other volume types leave it empty. 
+It requires CRI support since the digest must be passed from the runtime through to kubelet.
+-->
 
 ---
 layout: feature
@@ -980,6 +1154,28 @@ status:
   </Col>
 </Cols>
 
+<!--
+KEP-5366 — left column:
+ When the component loses its leader lock, it shuts down and waits for kubelet to detect it as unhealthy and restart it. This creates unnecessary computational overhead and prevents graceful shutdown.
+
+The overall idea of this KEP is that the leader actively releases the Lease object when the context is cancelled instead of waiting for TTL expiry.
+
+The before/after diagram shows the behavioral difference. 
+Before: SIGTERM arrives, the component holds the lock until the TTL expires, then the standby is finally elected. 
+After: SIGTERM arrives, the component actively releases the lock, and the standby can take over immediately.
+
+
+
+KEP-5541 — right column:
+PersistentVolumeClaims can accumulate over time. When applications are deleted or migrated, their associated PVCs may be left behind, consuming storage resources and incurring costs. Today there is no mechanism within Kubernetes to determine when a PVC was last actively used by a workload.
+
+The reason this is done in Kubernetes rather than externally is that only Kubernetes has accurate knowledge of when a PVC is mounted by a pod, making it the ideal place to track usage.
+
+When the last pod referencing a PVC is deleted or reaches a terminal state, the condition is set to True with Reason NoPodsUsingPVC. When a new pod starts referencing the PVC, it flips back to False with Reason PodUsingPVC.
+
+The lastTransitionTime indicates when the PVC last changed between used and unused states, providing the equivalent of an "unused since" timestamp.
+-->
+
 ---
 layout: section
 num: "04"
@@ -992,7 +1188,8 @@ layout: feature
 heading: "StrictIPCIDRValidation - On By Default ⚠️"
 kep: KEP-4858
 kepUrl: https://github.com/kubernetes/enhancements/issues/4858
-lead: "kube-apiserver now rejects four previously-accepted IP / CIDR patterns that are ambiguous across parsers."
+lead: "kube-apiserver now rejects four previously-accepted IP / CIDR patterns
+  that are ambiguous across parsers."
 badge: Breaking
 state: "Gate <code>StrictIPCIDRValidation</code> enabled by default in v1.36"
 ---
@@ -1006,12 +1203,31 @@ state: "Gate <code>StrictIPCIDRValidation</code> enabled by default in v1.36"
 
 <Callout kind="amber"><strong>Action:</strong> audit Shoot CIDRs, node CIDRs, and service CIDRs for these patterns before upgrading to 1.36.</Callout>
 
+<!--
+KEP-4858
+StrictIPCIDRValidation enabled by default — means this is a breaking change for any existing API objects with non-strict IP/CIDR values.
+
+Kubeapiserver will now reject the following previously accepted IP/CIDR patterns
+
+Leading zeros in IPv4 — the root of CVE-2021-29923. libc-based code interprets octets with leading zeros as octal values, while Go's older functions ignored them. So "012" could mean 12 in one system and 10 in another.
+
+IPv4-mapped IPv6 like ::ffff:1.2.3.4 — these formats exist for dual-stack transition but mostly cause confusion. Different systems interpret them differently, enabling IP addresses to be smuggled past validation checks.
+
+Interface address CIDRs like 192.12.2.8/24 — host bits are set, meaning the address is not the network address. Different APIs interpret this differently — some treat it as the host address, others as a subnet equivalent. The correct form is 192.12.2.0/24.
+
+Zone identifiers like fe80::1234%eth0 — while valid in some networking contexts, the KEP notes these would confusion, causing interoperability issues.
+
+any Shoot with CIDRs that match one of these four patterns will be rejected by the apiserver after upgrading to 1.36.
+-->
+
 ---
 layout: feature
 heading: "Deprecating Service.spec.externalIPs 🧼"
 kep: KEP-5707
 kepUrl: https://github.com/kubernetes/enhancements/issues/5707
-lead: "<strong>Phase 1 in v1.36:</strong> deprecation warnings when the field is used; the <code>AllowServiceExternalIPs</code> gate is introduced (default <strong>true</strong> - no immediate breakage)."
+lead: "<strong>Phase 1 in v1.36:</strong> deprecation warnings when the field is
+  used; the <code>AllowServiceExternalIPs</code> gate is introduced (default
+  <strong>true</strong> - no immediate breakage)."
 badge: Breaking
 state: "Deprecation begins in v1.36"
 ---
@@ -1020,7 +1236,7 @@ state: "Deprecation begins in v1.36"
   <Col head="Why deprecated - three problems" kind="red">
 
 <div class="blist blist--compact">
-  <B sm>"Any user with permission to create or modify Services can claim arbitrary IP addresses, including IPs that may be in use by other systems"</B>
+  <B sm>Any user with permission to create or modify Services can claim arbitrary IP addresses, including IPs that may be in use by other systems</B>
   <B sm>No built-in validation that specified IPs are available, routable, or authorized</B>
   <B sm>Better alternatives exist: LoadBalancer services, Gateway API, Ingress</B>
 </div>
@@ -1042,12 +1258,27 @@ state: "Deprecation begins in v1.36"
   </Col>
 </Cols>
 
+<!--
+KEP-5707 · https://www.kubernetes.dev/resources/keps/5707/
+
+Why deprecated?
+Three problems stated in the KEP. 
+
+The first — any user with permission to create or modify Services can claim arbitrary IP addresses — is a security problem.
+
+Second — no built-in validation — means Kubernetes cannot tell you whether the IP is available, routable, or even authorized for use. 
+
+Third — better alternatives now exist — is why the feature is being deprecated rather than fixed. LoadBalancer services, Ingress, and Gateway API all provide proper abstractions with better operational properties.
+-->
+
 ---
 layout: feature
 heading: "GitRepoVolumeDriver Locked to Disabled 🗑️"
 kep: KEP-5040
 kepUrl: https://github.com/kubernetes/enhancements/issues/5040
-lead: "\"Remove a vector for remote code execution through an ancient and unmaintained volume plugin.\" CVE-2024-10220 showed it can gain root-level RCE on cluster nodes."
+lead: "\"Remove a vector for remote code execution through an ancient and
+  unmaintained volume plugin.\" CVE-2024-10220 showed it can gain root-level RCE
+  on cluster nodes."
 badge: Breaking
 state: "Gate locked in v1.36 - code removal planned for v1.39"
 ---
@@ -1086,10 +1317,25 @@ volumes:
   </Col>
 </Cols>
 
+<!--
+KEP-5040 · https://www.kubernetes.dev/resources/keps/5040/
+
+the goal is to remove a attack vector for remote code execution through an ancient and unmaintained volume plugin. CVE-2024-10220 is the concrete evidence: the driver can be exploited to gain root-level remote code execution on cluster nodes.
+
+v1.33 introduced the GitRepoVolumeDriver feature gate and disabled it by default. 
+v1.36 is the step on this slide — the gate is locked, meaning users can no longer re-enable it even if they wanted to. 
+v1.39 is the final step where the code is removed entirely.
+
+pods with gitRepo volumes are not rejected by the apiserver — they are admitted. But when kubelet tries to run them, it fails with an error message. This means existing workloads will appear to be scheduled but will never start.
+
+recommended migration from the KEP: 
+An initContainer running git-sync clones the repository into an emptyDir volume, which is then shared with the main container. The git operation now runs inside a container sandbox, not as a kubelet process on the node.
+-->
+
 ---
 layout: feature
 heading: "Removed APIs 🗑️"
-kep: KEP-2702 + others
+kep: KEP-2702 + KEP-5832
 kepUrl: https://github.com/kubernetes/enhancements/issues/2702
 badge: Breaking
 state: "Removed in v1.36"
@@ -1101,7 +1347,7 @@ stateFull: true
 
 <div class="blist blist--compact">
   <B sm>Both deprecated when <code>autoscaling/v2</code> went GA in v1.23 (KEP-2702) - v1.36 is the removal milestone</B>
-  <B sm>"Any HPA objects stored in your code repository (all your YAML files) must stop using the v2beta1 format"</B>
+  <B sm>Any HPA objects stored in your code repository (all your YAML files) must stop using the v2beta1 format</B>
 </div>
 
 | v2beta | v2 stable |
@@ -1131,6 +1377,29 @@ stateFull: true
   </Col>
 </Cols>
 
+<!--
+KEP-2702 
+
+autoscaling/v2beta1 and v2beta2:
+These were deprecated when autoscaling/v2 graduated to GA in v1.23. v1.36 is the removal milestone — they are no longer served by the apiserver at all.
+
+Min and Max are renamed to MinChange and MaxChange to eliminate confusion with SelectPolicy. 
+Disabled is renamed to ScalingDisabled for better understanding. 
+Resource for container targets is renamed to PodResource.
+
+any HPA objects stored in your code repository must stop using the v2beta1 format.
+
+KEP-5832 
+scheduling.k8s.io/v1alpha1:
+embedding PodGroups within the Workload spec creates challenges around immutability, scaling, and lifecycle management.
+
+PodGroup was embedded inside Workload spec in v1alpha1 — it is now a standalone resource in v1alpha2. 
+The pod reference field changed from spec.workloadRef to spec.schedulingGroup. 
+The PodGroup field in Workload spec changed from podGroups to podGroupTemplates.
+
+existing PodGroup objects remain in etcd but are ignored. There is no automatic migration — operators must recreate their PodGroup objects using the new v1alpha2 API.
+-->
+
 ---
 layout: section
 num: "05"
@@ -1147,19 +1416,49 @@ kepUrl: https://github.com/gardener/gardener/pull/14924
 
 <Cols>
   <Col head="Core support" kind="green">
-    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/14924">#14924</a> - <strong>Core support PR</strong></B>
+
+<div class="pr-group">
+  <div class="pr-group__title"><a href="https://github.com/gardener/gardener/pull/14924">#14924</a> - <strong>Core support PR</strong></div>
+  <div class="blist blist--compact">
     <B sm>Feature gates, API groups, admission plugins, controllers updated</B>
     <B sm>DaemonSet helper synced from upstream 1.36</B>
     <B sm>New KCM controllers disabled for workerless shoots (<code>podgroup-protection</code>, <code>resourcepoolstatusrequest</code>)</B>
-    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15002">#15002</a> - <strong>Go dependency bump</strong></B>
+  </div>
+</div>
+
+<div class="pr-group">
+  <div class="pr-group__title"><a href="https://github.com/gardener/gardener/pull/15002">#15002</a> - <strong>Go dependency bump</strong></div>
+  <div class="blist blist--compact">
     <B sm><code>k8s.io/*</code> → <code>v0.36</code> · <code>sigs.k8s.io/controller-runtime</code> → <code>v0.24</code></B>
     <B sm>Removed APIs: <code>autoscaling/v2beta1</code>, <code>WebhookAdmissionConfiguration/v1alpha1</code>, <code>scheduling/v1alpha1</code></B>
+  </div>
+</div>
+
   </Col>
   <VSep />
   <Col head="Tooling, dev &amp; tests" kind="amber">
-    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15126">#15126</a> - <strong>Local dev setup</strong>: <code>kindest/node</code> image updated to <code>v1.36.1</code></B>
-    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15221">#15221</a> - <strong>Testing</strong>: envtest used in integration tests updated to 1.36</B>
-    <B sm><a class="link" href="https://github.com/gardener/gardener/pull/15358">#15358</a> - <strong>e2e Test</strong>: e2e tests running with Kubernetes v1.36</B>
+
+<div class="pr-group">
+  <div class="pr-group__title"><a href="https://github.com/gardener/gardener/pull/15126">#15126</a> - <strong>Local dev setup</strong></div>
+  <div class="blist blist--compact">
+    <B sm><code>kindest/node</code> image updated to <code>v1.36.1</code></B>
+  </div>
+</div>
+
+<div class="pr-group">
+  <div class="pr-group__title"><a href="https://github.com/gardener/gardener/pull/15221">#15221</a> - <strong>Testing</strong></div>
+  <div class="blist blist--compact">
+    <B sm>envtest used in integration tests updated to 1.36</B>
+  </div>
+</div>
+
+<div class="pr-group">
+  <div class="pr-group__title"><a href="https://github.com/gardener/gardener/pull/15358">#15358</a> - <strong>e2e Test</strong></div>
+  <div class="blist blist--compact">
+    <B sm>e2e tests running with Kubernetes v1.36</B>
+  </div>
+</div>
+
   </Col>
 </Cols>
 

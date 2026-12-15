@@ -214,6 +214,18 @@ a.link:hover { text-decoration: underline; }
                background: var(--amber-bg); color: var(--amber-tx); font-weight: 700;
                font-size: 0.72rem; display: flex; align-items: center; justify-content: center; }
 
+/* compact tables inside feature cards */
+.feature table { border-collapse: collapse; width: 100%; margin: 0.3rem 0 0.8rem;
+                 font-size: 0.8rem; }
+.feature th    { text-align: left; font-weight: 700; color: var(--text);
+                 border-bottom: 2px solid var(--border); padding: 0.3rem 0.6rem 0.3rem 0; }
+.feature td    { color: var(--text-3); border-bottom: 1px solid var(--border);
+                 padding: 0.3rem 0.6rem 0.3rem 0; vertical-align: top; }
+.feature tr:last-child td { border-bottom: none; }
+.feature table code { font-size: 0.72rem; }
+/* tighter tables in two-column layouts */
+.feature__cols--code table { font-size: 0.74rem; }
+
 /* two-column body where each side may carry code */
 .feature__cols--code { gap: 2rem; align-items: flex-start; }
 .feature__cols--code .feature__col { gap: 0.3rem; }
@@ -222,6 +234,13 @@ a.link:hover { text-decoration: underline; }
 /* tighter bullets for code-heavy slides */
 .blist--compact { gap: 0.4rem; margin-bottom: 0.6rem; }
 .blist--compact .bullet { font-size: 0.98rem; }
+
+/* PR grouping: a PR heading with indented detail bullets under it */
+.pr-group      { margin-bottom: 0.9rem; }
+.pr-group__title { font-size: 0.95rem; margin-bottom: 0.35rem; }
+.pr-group__title a { color: var(--blue); text-decoration: none; }
+.pr-group__title a:hover { text-decoration: underline; }
+.pr-group .blist { margin-bottom: 0; padding-left: 1rem; }
 
 /* v-click items keep layout (no shift) */
 .feature .slidev-vclick-target { transition: opacity .2s; }

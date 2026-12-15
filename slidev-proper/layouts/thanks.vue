@@ -14,8 +14,8 @@
         <div class="thanks__person">
           <img src="/images/image7.jpeg" />
           <div>
-            <div class="thanks__name">Johannes Scheerer</div>
-            <a class="thanks__email" href="mailto:johannes.scheerer@sap.com">johannes.scheerer@sap.com</a>
+            <div class="thanks__name">Ashish Ranjan Yadav</div>
+            <a class="thanks__email" href="mailto:ashish.ranjan.yadav@sap.com">ashish.ranjan.yadav@sap.com</a>
           </div>
         </div>
       </div>
