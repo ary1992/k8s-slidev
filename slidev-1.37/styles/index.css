@@ -1,0 +1,273 @@
+/* ══════════════════════════════════════════════════════════════
+   Kubernetes Release Deck — design system
+   Same visual language as the original inline-styled deck,
+   expressed once as reusable classes + tokens.
+   ══════════════════════════════════════════════════════════════ */
+
+/* Slidev v0.50 "goto" dialog bug: when closed it is parked at top:-80px,
+   but its slide list (~666px tall) spills back into view. It only carries
+   the `top-5` class while genuinely open, so hide it in every other state. */
+#slidev-goto-dialog:not(.top-5) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+:root {
+  --bg:            #f8fafc;  /* default slide background      */
+  --bg-content:    #ffffff;  /* content + reference slides    */
+  --text:          #0f172a;  /* headings, names               */
+  --text-2:        #475569;  /* body copy                     */
+  --text-3:        #334155;  /* bullet copy                   */
+  --muted:         #94a3b8;  /* labels, captions              */
+  --border:        #e2e8f0;  /* dividers                      */
+  --green:         #16a34a;  /* section numbers, KEP pills    */
+  --green-dk:      #15803d;
+  --green-bg:      #f0fdf4;
+  --green-br:      #bbf7d0;
+  --green-pill:    #dcfce7;
+  --blue:          #0284c7;  /* reference links, gradients    */
+  --blue-dk:       #1d4ed8;
+  --blue-bg:       #dbeafe;
+  --blue-br:       #bfdbfe;
+  --amber:         #f59e0b;
+  --amber-tx:      #92400e;
+  --amber-bg:      #fef3c7;
+  --amber-br:      #fde68a;
+  --amber-box:     #fffbeb;
+  --red:           #ef4444;
+  --red-dk:        #b91c1c;
+  --purple:        #7c3aed;
+}
+
+.slidev-layout { background: var(--bg-content); color: var(--text); padding: 0; }
+
+/* fill-the-canvas wrapper used by every layout */
+.canvas { position: absolute; inset: 0; }
+
+/* ── Cover ─────────────────────────────────────────────── */
+.cover        { display: flex; background: var(--bg); }
+.cover__left  { width: 52%; display: flex; flex-direction: column;
+                justify-content: space-between; padding: 3.5rem 4rem; }
+.cover__logos { display: flex; align-items: center; gap: 2rem; }
+.cover__logos img { height: 28px; object-fit: contain; }
+.cover__logo-sep { width: 1px; height: 20px; background: var(--border); }
+.cover__eyebrow { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.18em;
+                  text-transform: uppercase; color: var(--green); margin-bottom: 1.2rem; }
+.cover__version { font-size: 3.8rem; font-weight: 800; line-height: 1; color: var(--text);
+                  margin-bottom: 0.5rem; }
+.cover__codename { font-size: 1.6rem; font-weight: 300; color: #64748b;
+                   margin-bottom: 2.5rem; font-style: italic; }
+.rule        { width: 3rem; height: 3px;
+               background: linear-gradient(90deg, var(--green), var(--blue));
+               border-radius: 2px; }
+.cover__rule { margin-bottom: 2rem; }
+.cover__date { font-size: 0.9rem; color: var(--muted); }
+.cover__by   { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.12em;
+               text-transform: uppercase; color: var(--muted); margin-bottom: 1rem; }
+.cover__presenters { display: flex; gap: 1.5rem; align-items: center; }
+.presenter   { display: flex; align-items: center; gap: 0.75rem; }
+.presenter img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover;
+                 border: 2px solid var(--border); }
+.presenter__name { font-size: 0.85rem; font-weight: 600; color: var(--text); }
+.presenter__org  { font-size: 0.72rem; color: var(--muted); }
+.cover__right { flex: 1; position: relative; overflow: hidden;
+                background: linear-gradient(135deg,#0f172a 0%,#1e3a5f 60%,#0f172a 100%);
+                display: flex; align-items: center; justify-content: flex-end; }
+.cover__art   { max-height: 88%; max-width: 92%; object-fit: contain;
+                margin-right: 2.5rem; }
+
+/* release lore bullets under the logo */
+.cover__lore       { margin-top: 1.5rem; max-width: 24rem; }
+.cover__lore-title { font-size: 0.9rem; font-weight: 700; color: var(--text);
+                     margin-bottom: 0.7rem; }
+.cover__lore .blist { margin-bottom: 0; }
+.cover__lore .bullet { color: var(--text-2); }
+
+/* ── Agenda ────────────────────────────────────────────── */
+.agenda        { background: var(--bg); display: flex; align-items: center; }
+.agenda__bar   { position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+                 background: linear-gradient(180deg, var(--green), var(--blue), var(--purple)); }
+.agenda__inner { padding: 0 5rem; width: 100%; }
+.eyebrow       { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.16em;
+                 text-transform: uppercase; color: var(--green); margin-bottom: 1rem; }
+.agenda__title { font-size: 2.8rem; font-weight: 800; color: var(--text); margin-bottom: 2.5rem; }
+.agenda__list  { display: flex; flex-direction: column; }
+.agenda__row   { display: flex; align-items: center; gap: 2rem; padding: 0.9rem 0;
+                 border-bottom: 1px solid var(--border); }
+.agenda__row:last-child { border-bottom: none; }
+.agenda__num   { font-size: 0.75rem; font-weight: 700; color: var(--green); min-width: 1.8rem; }
+.agenda__label { font-size: 1.1rem; font-weight: 500; color: var(--text); }
+
+/* ── Section divider ───────────────────────────────────── */
+.section        { background: var(--bg); display: flex; align-items: center; overflow: hidden; }
+.section__ghost { position: absolute; right: 3rem; bottom: -2rem; font-size: 22rem;
+                  font-weight: 900; color: #f1f5f9; line-height: 1;
+                  user-select: none; pointer-events: none; }
+.section__inner { padding: 0 5rem; position: relative; z-index: 1; }
+.section__title { font-size: 4rem; font-weight: 800; color: var(--text); line-height: 1.1;
+                  margin-bottom: 2rem; }
+.section__title--sm { font-size: 3.6rem; }
+.tri            { display: flex; gap: 0.4rem; }
+.tri span       { height: 3px; border-radius: 2px; }
+.tri span:nth-child(1) { width: 3rem; background: var(--green); }
+.tri span:nth-child(2) { width: 2rem; background: var(--blue); opacity: 0.4; }
+.tri span:nth-child(3) { width: 1rem; background: var(--purple); opacity: 0.2; }
+
+/* ── Content / feature slide ───────────────────────────── */
+.feature        { background: var(--bg-content); display: flex; flex-direction: column; }
+.feature__head  { display: flex; justify-content: space-between; align-items: center;
+                  padding: 1.6rem 3rem; border-bottom: 1px solid var(--border); }
+.feature__title { font-size: 1.3rem; font-weight: 700; color: var(--text); }
+.feature__body  { flex: 1; display: flex; flex-direction: column; padding: 2rem 3rem 1.5rem; }
+.feature__main  { flex: 1; }
+.feature__lead  { color: var(--text-2); font-size: 1.1rem; margin: 0 0 1.4rem; }
+.feature__cols  { display: flex; gap: 3rem; }
+.feature__col   { flex: 1; display: flex; flex-direction: column; gap: 0.6rem; }
+.feature__vsep  { width: 1px; background: var(--border); }
+
+/* pill / badge */
+.pill        { font-size: 0.78rem; font-weight: 600; padding: 0.3rem 0.8rem;
+               border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.pill--kep   { color: var(--green); background: var(--green-bg); border: 1px solid var(--green-br); }
+.pill--api   { color: var(--green); background: var(--green-bg); border: 1px solid var(--green-br); }
+.pill--beta  { color: var(--blue-dk); background: var(--blue-bg); border: 1px solid var(--blue-br); }
+.pill--alpha { color: var(--amber-tx); background: var(--amber-bg); border: 1px solid var(--amber-br); }
+
+/* bullet list */
+.blist       { display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 1.4rem; }
+.blist--tight { gap: 0.6rem; margin-bottom: 0; }
+.bullet      { display: flex; gap: 0.8rem; color: var(--text-3); font-size: 1.05rem; }
+.bullet--sm  { font-size: 1rem; }
+.bullet__mark { color: var(--green); margin-top: 0.2rem; }
+.bullet__mark--warn { color: var(--amber); }
+.bullet__mark--del  { color: var(--red); }
+
+/* inline code */
+.feature code, .refs code, .agenda code, .section code { background: #f1f5f9;
+  padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.98rem; }
+/* but NOT code inside fenced blocks (Shiki) - those tokens get their own bg */
+.feature .slidev-code code, .refs .slidev-code code,
+.feature pre.shiki code, .refs pre.shiki code {
+  background: transparent; padding: 0; border-radius: 0; }
+
+/* column sub-heading */
+.subhead      { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em;
+                text-transform: uppercase; margin-bottom: 0.2rem; }
+.subhead--green { color: var(--green); }
+.subhead--blue  { color: var(--blue-dk); }
+.subhead--amber { color: var(--amber-tx); }
+.subhead--red   { color: var(--red-dk); }
+
+/* callout boxes */
+.callout       { border-radius: 0 6px 6px 0; padding: 0.8rem 1rem; font-size: 0.85rem; }
+.callout--green { background: var(--green-bg); border-left: 3px solid var(--green); color: var(--green-dk); }
+.callout--amber { background: var(--amber-box); border-left: 3px solid var(--amber); color: var(--amber-tx);
+                  margin-bottom: 1.4rem; }
+
+/* footer state line */
+.state       { border-top: 1px solid var(--border); padding-top: 1rem; font-size: 0.78rem;
+               color: var(--muted); display: flex; align-items: center; gap: 0.6rem; }
+.state--full { padding: 1rem 3rem; }
+.state__badge { border-radius: 999px; padding: 0.15rem 0.65rem; font-weight: 600; font-size: 0.72rem; }
+.state__badge--ga    { background: var(--green-pill); color: var(--green-dk); }
+.state__badge--beta  { background: var(--blue-bg); color: var(--blue-dk); }
+.state__badge--alpha { background: var(--amber-bg); color: var(--amber-tx); }
+.state__badge--break { background: var(--amber-bg); color: var(--amber-tx); }
+
+/* links */
+a.link { color: var(--blue); text-decoration: none; }
+a.link:hover { text-decoration: underline; }
+
+/* ── Code blocks inside feature cards ──────────────────── */
+/* "What it enables" style sub-label above a group */
+.enables     { font-size: 0.95rem; font-weight: 700; color: var(--text);
+               margin: 0.2rem 0 0.5rem; }
+.problem     { color: var(--text-2); font-size: 1.05rem; margin: 0 0 1rem; }
+.problem strong { color: var(--red-dk); }
+
+/* Shiki code fences rendered by Slidev — shrink to fit the card */
+.feature .slidev-code,
+.feature pre.shiki {
+  font-size: 0.85rem !important;
+  line-height: 1.5 !important;
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem !important;
+  margin: 0.4rem 0 !important;
+  background: #f8fafc !important;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.feature .slidev-code code { font-size: inherit !important; }
+/* caption line above a code block */
+.code-cap    { font-size: 0.72rem; color: var(--muted); font-weight: 600;
+               margin: 0.6rem 0 0.1rem; }
+
+/* pull-quote from a KEP */
+.quote       { border-left: 3px solid var(--border); padding: 0.1rem 0 0.1rem 0.9rem;
+               margin: 0 0 0.8rem; color: var(--muted); font-style: italic;
+               font-size: 0.85rem; line-height: 1.5; }
+
+/* numbered algorithm steps */
+.steps       { display: flex; flex-direction: column; gap: 0.45rem; margin: 0.3rem 0 0.9rem; }
+.step        { display: flex; gap: 0.7rem; color: var(--text-3); font-size: 0.88rem; }
+.step__n     { flex: none; width: 1.3rem; height: 1.3rem; border-radius: 999px;
+               background: var(--amber-bg); color: var(--amber-tx); font-weight: 700;
+               font-size: 0.72rem; display: flex; align-items: center; justify-content: center; }
+
+/* compact tables inside feature cards */
+.feature table { border-collapse: collapse; width: 100%; margin: 0.3rem 0 0.8rem;
+                 font-size: 0.8rem; }
+.feature th    { text-align: left; font-weight: 700; color: var(--text);
+                 border-bottom: 2px solid var(--border); padding: 0.3rem 0.6rem 0.3rem 0; }
+.feature td    { color: var(--text-3); border-bottom: 1px solid var(--border);
+                 padding: 0.3rem 0.6rem 0.3rem 0; vertical-align: top; }
+.feature tr:last-child td { border-bottom: none; }
+.feature table code { font-size: 0.72rem; }
+/* tighter tables in two-column layouts */
+.feature__cols--code table { font-size: 0.74rem; }
+
+/* two-column body where each side may carry code */
+.feature__cols--code { gap: 2rem; align-items: flex-start; }
+.feature__cols--code .feature__col { gap: 0.3rem; }
+.feature__cols--code .subhead { margin-bottom: 0.4rem; }
+
+/* tighter bullets for code-heavy slides */
+.blist--compact { gap: 0.4rem; margin-bottom: 0.6rem; }
+.blist--compact .bullet { font-size: 0.98rem; }
+
+/* PR grouping: a PR heading with indented detail bullets under it */
+.pr-group      { margin-bottom: 0.9rem; }
+.pr-group__title { font-size: 0.95rem; margin-bottom: 0.35rem; }
+.pr-group__title a { color: var(--blue); text-decoration: none; }
+.pr-group__title a:hover { text-decoration: underline; }
+.pr-group .blist { margin-bottom: 0; padding-left: 1rem; }
+
+/* v-click items keep layout (no shift) */
+.feature .slidev-vclick-target { transition: opacity .2s; }
+
+/* ── Thank you ─────────────────────────────────────────── */
+.thanks       { background: var(--bg); display: flex; flex-direction: column;
+                justify-content: space-between; padding: 4rem 5rem; }
+.thanks__title { font-size: 3rem; font-weight: 800; color: var(--text); margin-bottom: 0.5rem; }
+.thanks__rule  { margin-bottom: 3rem; }
+.thanks__people { display: flex; flex-direction: column; gap: 1.5rem; }
+.thanks__person { display: flex; align-items: center; gap: 1.2rem; }
+.thanks__person img { width: 52px; height: 52px; border-radius: 50%; object-fit: cover;
+                      border: 2px solid var(--border); }
+.thanks__name  { font-size: 1rem; font-weight: 600; color: var(--text); }
+.thanks__email { font-size: 0.85rem; color: var(--green); text-decoration: none; }
+.thanks__logos { display: flex; gap: 2rem; align-items: center; margin-bottom: 0.8rem; }
+.thanks__logos img { object-fit: contain; }
+.thanks__legal { font-size: 0.6rem; color: var(--muted); max-width: 44rem; line-height: 1.5; }
+
+/* ── References ────────────────────────────────────────── */
+.refs        { background: var(--bg-content); display: flex; flex-direction: column;
+               padding: 3rem 4rem; }
+.refs__title { font-size: 1.8rem; font-weight: 800; color: var(--text); margin-bottom: 0.4rem; }
+.refs__rule  { width: 2.5rem; margin-bottom: 2.5rem; }
+.refs__cols  { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; flex: 1; }
+.refs__group-title { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em;
+                     text-transform: uppercase; color: var(--green); margin-bottom: 1rem; }
+.refs__links { display: flex; flex-direction: column; gap: 0.6rem; }
+.refs__links a { color: var(--blue); font-size: 0.85rem; text-decoration: none; }
+.refs__links a:hover { text-decoration: underline; }
