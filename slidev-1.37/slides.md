@@ -458,6 +458,231 @@ heading: "Beta Bloom 🌸"
 ---
 
 ---
+layout: feature
+heading: "HPA Scale to Zero ⬇️"
+kep: KEP-2021
+kepUrl: https://github.com/kubernetes/enhancements/issues/2021
+lead: "HorizontalPodAutoscalers can now scale workloads down to <strong>zero replicas</strong> — enabled by default in v1.37. Ideal for queue consumers, batch jobs, and GPU workloads that can be fully idle."
+badge: Beta
+state: ""
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="How it works" kind="blue">
+    <div class="blist blist--compact">
+      <B sm>Set <code>spec.minReplicas: 0</code> — previously the minimum was <code>1</code></B>
+      <B sm>HPA evaluates the metric and scales to zero when the value drops to <code>0</code></B>
+      <B sm>When the metric rises again, pods scale back up automatically</B>
+      <B sm>HPA records a <code>ScaledToZero</code> condition in <code>status.conditions</code></B>
+    </div>
+  </Col>
+  <VSep />
+  <Col head="Queue-based scale-to-zero example" kind="blue">
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: worker
+  minReplicas: 0   # NEW: scale down to nothing
+  maxReplicas: 20
+  metrics:
+  - type: External
+    external:
+      metric:
+        name: rabbitmq_queue_messages
+      target:
+        type: AverageValue
+        averageValue: "5"
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Memory QoS with cgroups v2 🧠"
+kep: KEP-2570
+kepUrl: https://github.com/kubernetes/enhancements/issues/2570
+lead: "Uses the cgroup v2 memory controller to give the kernel per-pod memory guidance — translating Kubernetes QoS classes into real kernel-enforced memory protection."
+badge: Beta
+state: "Enabled by default on cgroup v2 nodes"
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="QoS → cgroup v2 mapping" kind="blue">
+
+| QoS class | <code>memory.min</code> | <code>memory.low</code> | <code>memory.high</code> |
+|---|---|---|---|
+| Guaranteed | = requests | — | — |
+| Burstable | — | = requests | — |
+| BestEffort | — | — | — |
+
+<div class="blist blist--compact">
+  <B sm><code>memory.min</code>: kernel <strong>never reclaims</strong> below this — hard protection</B>
+  <B sm><code>memory.low</code>: kernel <strong>prefers not to reclaim</strong> — soft protection</B>
+  <B sm><code>memory.high</code>: throttling trigger before OOM kill</B>
+  <B sm>Requires Linux with <strong>cgroup v2</strong>; feature gate <code>MemoryQoS</code> enabled by default</B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="How protection tiers interact" kind="blue">
+
+```
+Memory pressure increases ↑
+
+Tier 3 — BestEffort
+  → first to be reclaimed
+  → no memory.min / memory.low
+
+Tier 2 — Burstable (memory.low = requests)
+  → kernel reclaims only if no BestEffort left
+  → soft guarantee
+
+Tier 1 — Guaranteed (memory.min = requests)
+  → kernel will not reclaim these pages
+  → hard guarantee even under system-wide OOM
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Gang Scheduling Core APIs 🗓️"
+kep: KEP-4671
+kepUrl: https://github.com/kubernetes/enhancements/issues/4671
+lead: "The <code>Workload</code> and <code>PodGroup</code> APIs graduate to <code>scheduling.k8s.io/v1beta1</code> — consolidating the topology-aware, preemption-aware, and job-integrated gang scheduling introduced as alpha in v1.36."
+badge: Beta
+state: ""
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="What graduates" kind="blue">
+    <div class="blist blist--compact">
+      <B sm><code>Workload</code> and <code>PodGroup</code> objects promoted from <code>v1alpha2</code> → <code>v1beta1</code></B>
+      <B sm>Covers all three alpha KEPs from v1.36: topology-aware (KEP-5732), workload-aware preemption (KEP-5710), Job integration (KEP-5547)</B>
+      <B sm>All-or-nothing scheduling: entire PodGroup is scheduled only when sufficient resources exist for all pods</B>
+    </div>
+  </Col>
+  <VSep />
+  <Col head="PodGroup at v1beta1" kind="blue">
+
+```yaml
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata:
+  name: training-job
+spec:
+  minMember: 4           # all 4 pods or none
+  schedulingConstraints:
+    topology:
+    - key: "topology.kubernetes.io/zone"
+  disruptionMode: All    # preempt together
+  resourceClaims:
+  - name: shared-gpu
+    resourceClaimTemplateName: gpu-template
+```
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Kubelet in User Namespace / Rootless 🔒"
+kep: KEP-2033
+kepUrl: https://github.com/kubernetes/enhancements/issues/2033
+lead: "Kubelet and node components can now run without <code>root</code> privileges — the entire node stack operates inside a user namespace, reducing blast radius if any component is compromised."
+badge: Beta
+state: ""
+---
+
+<div class="blist">
+  <B>Kubelet, container runtime (CRI), CNI plugins, and kube-proxy all run as a non-root user</B>
+  <B>Relies on Linux <strong>user namespace</strong> remapping — UID/GID inside the namespace map to unprivileged IDs on the host</B>
+  <B>Useful for edge, shared-machine, and high-security deployments where root on the node is unacceptable</B>
+  <B>Requires Linux with user namespace support; not available on Windows nodes</B>
+  <B>Feature gate: <code>KubeletInUserNamespace</code> — enabled by default in Beta</B>
+</div>
+
+---
+layout: feature
+heading: "Storage Capacity Scoring 📐"
+kep: KEP-4049
+kepUrl: https://github.com/kubernetes/enhancements/issues/4049
+lead: "The VolumeBinding scheduler plugin now <strong>scores</strong> nodes based on available storage capacity for dynamic provisioning — preventing placement failures caused by over-committed storage nodes."
+badge: Beta
+state: "Feature gate <code>StorageCapacityScoring</code>"
+---
+
+<div class="blist">
+  <B>Previously the VolumeBinding plugin only <em>filtered</em> nodes; it did not distinguish between nodes with ample vs. nearly-full storage capacity</B>
+  <B>Nodes with more available capacity are scored higher — pods land on nodes where provisioning is most likely to succeed</B>
+  <B>Deprecates the older <code>VolumeCapacityPriority</code> feature gate which is now subsumed</B>
+  <B>Works with existing <code>CSIStorageCapacity</code> objects published by CSI drivers</B>
+</div>
+
+---
+layout: feature
+heading: "API Server: EtcdRangeStream &amp; ConcurrentWatchObjectDecode ⚡"
+kep: KEP-5966 / KEP-6178
+kepUrl: https://github.com/kubernetes/enhancements/issues/5966
+lead: "Two complementary Beta features that slash API server watch-cache initialization time — combined, they deliver up to <strong>55 % reduction</strong> in startup cost."
+badge: Beta
+state: "Both enabled by default"
+stateFull: true
+---
+
+<Cols class="feature__cols--code">
+  <Col head="KEP-5966 · EtcdRangeStream" kind="blue">
+
+<div class="blist blist--compact">
+  <B sm>Previously: a single large <strong>unary</strong> gRPC response for LIST from etcd — could exceed 16 MB limit at scale</B>
+  <B sm>Now: <strong>server-streaming RPC</strong> with adaptive chunk sizing — no size ceiling</B>
+  <B sm>~40 % reduction in watch-cache initialization time</B>
+  <B sm>Requires <strong>etcd 3.7+</strong></B>
+</div>
+
+  </Col>
+  <VSep />
+  <Col head="KEP-6178 · ConcurrentWatchObjectDecode" kind="blue">
+
+<div class="blist blist--compact">
+  <B sm>Previously: watch events decoded serially in a single goroutine</B>
+  <B sm>Now: decodes and transforms objects in <strong>parallel</strong> on a bounded goroutine pool (10 workers by default)</B>
+  <B sm>~15 % additional reduction on top of EtcdRangeStream</B>
+  <B sm>Both features combine to cut cold-start latency by <strong>~55 %</strong></B>
+</div>
+
+  </Col>
+</Cols>
+
+---
+layout: feature
+heading: "Promoted from v1.36 Alpha 🔼"
+kep: "KEP-5793 / 5729 / 5808 / 5541 / 5526"
+kepUrl: https://github.com/kubernetes/enhancements/issues/5793
+lead: "Five features that shipped as Alpha in v1.36 have all been promoted to Beta in v1.37."
+badge: Beta
+state: ""
+---
+
+<div class="blist">
+  <B><strong>ManifestBasedAdmissionControlConfig</strong> (KEP-5793) — undeletable admission policies from disk · now Beta and <strong>enabled by default</strong></B>
+  <B><strong>DRA: ResourceClaims for Workloads</strong> (KEP-5729) — attach claims to PodGroup instead of each pod · now Beta</B>
+  <B><strong>Native Histograms</strong> (KEP-5808) — exponential bucket histograms, ~10x storage reduction · now Beta</B>
+  <B><strong>PVC Unused Since Time</strong> (KEP-5541) — <code>Unused</code> condition on PVCs · now Beta and <strong>enabled by default</strong></B>
+  <B><strong>Pod-Level Resource Managers</strong> (KEP-5526) — NUMA-aligned resource allocation for the whole pod · now Beta (<em>disabled by default</em>)</B>
+</div>
+
+---
 layout: section
 num: "03"
 heading: "Fresh off<br/>the Press 🗞️"
